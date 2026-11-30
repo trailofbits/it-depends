@@ -53,20 +53,18 @@ def _configure_trace(cmake: str, project: Path) -> str:
     with tempfile.TemporaryDirectory() as directory:
         scratch = Path(directory)
         project = project.absolute()
-        build = scratch / "build"
-        build.mkdir()
         output = scratch / "trace"
         result = execute(
             [
                 cmake,
+                "-DCMAKE_DISABLE_SOURCE_CHANGES:BOOL=ON",
                 "--trace-expand",
                 f"--trace-redirect={output}",
                 "-S",
                 str(project),
                 "-B",
-                str(build),
+                str(scratch / "build"),
             ],
-            cwd=build,
             check=False,
             capture_output=True,
         )
@@ -93,8 +91,8 @@ def _configure_trace(cmake: str, project: Path) -> str:
 class CMakeResolver(DependencyResolver):
     """Parse CMakeLists.txt in a cmake-based repository.
 
-    CMake traces dependency lookups during normal configuration. If configuration
-    fails, the trace contains the lookups reached before CMake stopped.
+    CMake traces dependency lookups with its source-tree write checks enabled.
+    If configuration fails, the trace contains the lookups reached before CMake stopped.
 
     Every traced command is translated in a search to a specific file in the list
     of ubuntu packages. For example CHECK_INCLUDE_FILE(.. pthread ..) will look

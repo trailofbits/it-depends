@@ -171,6 +171,41 @@ def test_failed_configure_reports_only_dependencies_reached(tmp_path: Path) -> N
     assert script.read_bytes() == original
 
 
+@pytest.mark.skipif(shutil.which("cmake") is None, reason="Requires CMake")
+def test_configure_file_cannot_overwrite_source_file(tmp_path: Path) -> None:
+    (tmp_path / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.16)\nproject(sample NONE)\n"
+        'configure_file(new.in "${CMAKE_CURRENT_SOURCE_DIR}/generated.txt" COPYONLY)\n'
+    )
+    (tmp_path / "new.in").write_text("regenerated\n")
+    generated = tmp_path / "generated.txt"
+    generated.write_text("original\n")
+    events: list[Event] = []
+    with reporting_session(events.append):
+        result = CMakeResolver().resolve_from_source(SourceRepository(tmp_path))
+    assert result is not None
+    assert generated.read_text() == "original\n"
+    assert any(
+        isinstance(event, Diagnostic) and "dependency results may be incomplete" in event.message for event in events
+    )
+
+
+@pytest.mark.skipif(shutil.which("cmake") is None, reason="Requires CMake")
+def test_configure_probe_inherits_working_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.16)\nproject(sample NONE)\n"
+        'execute_process(COMMAND "${CMAKE_COMMAND}" -E cat version.txt\n'
+        "    OUTPUT_VARIABLE version OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE status)\n"
+        'if(NOT status EQUAL 0)\nmessage(FATAL_ERROR "could not read version")\nendif()\n'
+        'set(sample_VERSION "${version}")\n'
+    )
+    (tmp_path / "version.txt").write_text("1.2.3\n")
+    monkeypatch.chdir(tmp_path)
+    result = CMakeResolver().resolve_from_source(SourceRepository("."))
+    assert result is not None
+    assert str(result.version) == "1.2.3"
+
+
 def test_failed_configure_without_trace_reports_context(tmp_path: Path) -> None:
     (tmp_path / "CMakeLists.txt").write_text("project(sample NONE)\n")
     result = subprocess.CompletedProcess(["cmake"], 1, stdout=b"", stderr=b"No generator")
