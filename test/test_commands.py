@@ -237,13 +237,15 @@ def test_interruption_stops_descendant_pipes_after_parent_exit(stream: int) -> N
         signal.signal(signal.SIGUSR1, previous_handler)
 
 
-def test_docker_build_error_cannot_be_reported_as_success() -> None:
+@pytest.mark.parametrize("podman_socket", [None, "unix:///unused"], ids=["docker", "podman"])
+def test_docker_build_error_cannot_be_reported_as_success(podman_socket: str | None) -> None:
     client = Mock()
     client.build.return_value = [b'{"error":"invalid build step"}\n']
     events: list[Event] = []
     with (
         InMemoryDockerfile("FROM scratch\n") as dockerfile,
-        patch("it_depends.docker._discover_podman_socket", return_value="unix:///unused"),
+        patch("it_depends.docker._discover_podman_socket", return_value=podman_socket),
+        patch("it_depends.docker.docker.from_env", return_value=Mock(api=client)),
         patch("it_depends.docker.docker.APIClient", return_value=client),
         reporting_session(events.append),
     ):
