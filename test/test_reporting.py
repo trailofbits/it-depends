@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from docker.errors import ImageNotFound
 from loguru import logger as dependency_logger
 
 from it_depends import _cli
@@ -228,7 +229,8 @@ def test_cold_docker_pull_keeps_cli_stdout_parseable(
     docker_cli.chmod(0o755)
     container = DockerContainer("example", tag="v1")
     client = MagicMock()
-    client.images.list.side_effect = [[], [MagicMock(tags=[container.name])]]
+    client.images.get.side_effect = ImageNotFound(container.name)
+    client.images.list.return_value = [MagicMock(tags=[container.name])]
     monkeypatch.setattr("it_depends.docker.docker.from_env", lambda: client)
     monkeypatch.setattr("it_depends.docker.resolve_executable", lambda _tool: str(docker_cli))
 

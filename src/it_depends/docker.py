@@ -308,10 +308,10 @@ class DockerContainer:
 
     def exists(self) -> Image | None:
         """Check if container image exists."""
-        for image in self.client.images.list():
-            if self.name in image.tags:
-                return image
-        return None
+        try:
+            return self.client.images.get(self.name)
+        except ImageNotFound:
+            return None
 
     def pull(self, *, latest: bool = False) -> Image:
         """Pull container image."""
@@ -337,9 +337,9 @@ class DockerContainer:
         # use the low-level APIClient so we can get streaming build status
         try:
             sock = _discover_podman_socket()
-            cli = docker.APIClient(base_url=sock)
+            cli = docker.APIClient(base_url=sock) if sock is not None else self.client.api
         except DockerException as e:
-            msg = f"Could not connect to socket: sock={sock} {e}"
+            msg = f"Could not connect to container runtime: {e}"
             raise ValueError(msg) from e
         with Task("Archiving the build directory").running() as t:
             last_line = 0
