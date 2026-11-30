@@ -49,49 +49,52 @@ from it_depends.ubuntu.docker import run_command
 
 
 def _configure_trace(cmake: str, project: Path) -> str:
-    """Trace a private copy of the top-level script with project-relative files available."""
+    """Trace configuration in the original source tree with a temporary build directory."""
     with tempfile.TemporaryDirectory() as directory:
         scratch = Path(directory)
         project = project.absolute()
-        source = scratch / "source" / project.name
-        source.mkdir(parents=True)
-        for entry in project.iterdir():
-            if entry.name == "CMakeLists.txt":
-                script = entry.read_bytes().removeprefix(b"\xef\xbb\xbf")
-                (source / entry.name).write_bytes(b"function(message)\nendfunction()\n" + script)
-            elif entry != scratch:
-                (source / entry.name).symlink_to(entry, target_is_directory=entry.is_dir())
+        build = scratch / "build"
+        build.mkdir()
         output = scratch / "trace"
         result = execute(
             [
                 cmake,
-                "-Wno-dev",
                 "--trace-expand",
                 f"--trace-redirect={output}",
                 "-S",
-                str(source),
+                str(project),
                 "-B",
-                str(scratch / "build"),
+                str(build),
             ],
+            cwd=build,
             check=False,
             capture_output=True,
         )
-        if result.returncode:
+        status = result.returncode
+        has_trace = output.is_file()
+        if status or not has_trace:
+            stdout = result.stdout.decode("utf-8", errors="replace")
+            stderr = result.stderr.decode("utf-8", errors="replace")
+            details = f"{stdout}\n{stderr}".strip()
+            if not has_trace:
+                msg = f"CMake produced no dependency trace for {project} (exit {status})."
+                raise RuntimeError(f"{msg}\n{details}".rstrip())
             diagnostic(
                 Severity.ERROR,
                 __name__,
-                "Error running cmake:\n%s\n%s",
-                result.stdout.decode("utf-8", errors="replace"),
-                result.stderr.decode("utf-8", errors="replace"),
+                "CMake configure failed for %s (exit %s), so dependency results may be incomplete.\n%s",
+                project,
+                status,
+                details,
             )
-        return output.read_text()
+        return output.read_text(encoding="utf-8", errors="replace")
 
 
 class CMakeResolver(DependencyResolver):
     """Parse CMakeLists.txt in a cmake-based repository.
 
-    A temporary copy of CMakeLists.txt suppresses message() calls while CMake traces
-    attempts to find the needed software.
+    CMake traces dependency lookups during normal configuration. If configuration
+    fails, the trace contains the lookups reached before CMake stopped.
 
     Every traced command is translated in a search to a specific file in the list
     of ubuntu packages. For example CHECK_INCLUDE_FILE(.. pthread ..) will look
