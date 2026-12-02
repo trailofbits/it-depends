@@ -53,6 +53,8 @@ def _configure_trace(cmake: str, project: Path) -> str:
     with tempfile.TemporaryDirectory() as directory:
         scratch = Path(directory)
         project = project.absolute()
+        build = scratch / "build"
+        build.mkdir()
         output = scratch / "trace"
         result = execute(
             [
@@ -63,18 +65,22 @@ def _configure_trace(cmake: str, project: Path) -> str:
                 "-S",
                 str(project),
                 "-B",
-                str(scratch / "build"),
+                str(build),
             ],
+            cwd=build,
             check=False,
             capture_output=True,
         )
         status = result.returncode
-        has_trace = output.is_file()
-        if status or not has_trace:
+        try:
+            trace = output.read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            trace = ""
+        if status or not trace:
             stdout = result.stdout.decode("utf-8", errors="replace")
             stderr = result.stderr.decode("utf-8", errors="replace")
             details = f"{stdout}\n{stderr}".strip()
-            if not has_trace:
+            if not trace:
                 msg = f"CMake produced no dependency trace for {project} (exit {status})."
                 raise RuntimeError(f"{msg}\n{details}".rstrip())
             diagnostic(
@@ -85,7 +91,7 @@ def _configure_trace(cmake: str, project: Path) -> str:
                 status,
                 details,
             )
-        return output.read_text(encoding="utf-8", errors="replace")
+        return trace
 
 
 class CMakeResolver(DependencyResolver):

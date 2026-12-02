@@ -1,7 +1,9 @@
 import json
 import shlex
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import enumerate as active_threads
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
@@ -30,6 +32,19 @@ def resolution(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Mock:
 
 def _arguments(monkeypatch: pytest.MonkeyPatch, *arguments: str) -> None:
     monkeypatch.setattr(sys, "argv", ["it-depends", *arguments])
+
+
+def test_worker_thread_cli_does_not_start_a_cancellation_worker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = Mock()
+    monkeypatch.setattr(_cli, "_run", run)
+    _arguments(monkeypatch, "pip:demo")
+    previous = set(active_threads())
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(_cli.main).result(timeout=5)
+    run.assert_called_once()
+    assert not any(thread.name == "it-depends-cancel" for thread in set(active_threads()) - previous)
 
 
 def test_partial_cyclonedx_without_a_root_does_not_report_a_saved_file(
