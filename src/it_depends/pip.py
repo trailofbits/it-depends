@@ -380,7 +380,7 @@ class PipSourcePackage(SourcePackage):
                     _ = sys.stderr.fileno()
                     stderr = sys.stderr
                 except io.UnsupportedOperation:
-                    stderr = None
+                    stderr = 2
                 subprocess.check_call(
                     [
                         sys.executable,

@@ -9,17 +9,19 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 from docker.errors import ImageNotFound
 from loguru import logger as dependency_logger
 
-from it_depends import _cli
+from it_depends import _cli, pip
 from it_depends._output import PlainReporter, third_party_reporting
 from it_depends.cache import PackageRepository
 from it_depends.docker import DockerContainer
 from it_depends.models import Package
+from it_depends.pip import PipSourcePackage
 from it_depends.reporting import (
     Diagnostic,
     Event,
@@ -32,6 +34,7 @@ from it_depends.reporting import (
     plain_text,
     reporting_session,
 )
+from it_depends.repository import SourceRepository
 
 
 def test_nested_sessions_and_workers_are_isolated() -> None:
@@ -142,6 +145,32 @@ def test_third_party_logging_preserves_root_and_restores_namespace_settings() ->
     assert any(isinstance(event, Diagnostic) and event.message == "container unavailable" for event in events)
 
 
+@pytest.mark.parametrize("use_fallback", [False, True], ids=["root-handler", "last-resort"])
+def test_host_thread_retains_logging_during_overlapping_reporting(
+    monkeypatch: pytest.MonkeyPatch, *, use_fallback: bool
+) -> None:
+    stream = io.StringIO()
+    handler = logging.StreamHandler(stream)
+    monkeypatch.setattr(logging.getLogger(), "handlers", [] if use_fallback else [handler])
+    monkeypatch.setattr(logging.getLogger("urllib3"), "handlers", [])
+    monkeypatch.setattr(logging, "lastResort", handler)
+    logger = logging.getLogger("urllib3.connectionpool")
+    events: list[Event] = []
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(logger.warning, "host before").result()
+        with reporting_session(events.append), third_party_reporting(), third_party_reporting():
+            pool.submit(logger.warning, "host during").result()
+            logger.warning("analysis only once")
+        pool.submit(logger.warning, "host after").result()
+    messages = stream.getvalue().splitlines()
+    assert [message for message in messages if message.startswith("host")] == [
+        "host before",
+        "host during",
+        "host after",
+    ]
+    assert [event.message for event in events if isinstance(event, Diagnostic)] == ["analysis only once"]
+
+
 def test_repeated_cli_sessions_capture_johnnydep_without_duplicate_stderr(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -249,3 +278,32 @@ def test_cold_docker_pull_keeps_cli_stdout_parseable(
     stdout, stderr = capfd.readouterr()
     assert "pip:example" in json.loads(stdout)
     assert "pulling-image" in stderr
+
+
+def test_pip_wheel_keeps_cli_stdout_parseable(
+    capfd: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    pip_cli = tmp_path / "python"
+    pip_cli.write_text('#!/bin/sh\nprintf "wheel-progress\\n"\ntouch "$6/example.whl"\n')
+    pip_cli.chmod(0o755)
+    (tmp_path / "pyproject.toml").touch()
+    source = SourceRepository(tmp_path)
+    monkeypatch.setattr(pip, "JohnnyDist", MagicMock())
+    monkeypatch.setattr(PipSourcePackage, "from_dist", lambda _dist, _path: Package("example", "1.0.0", "pip"))
+
+    def resolve(*_args: object, **_kwargs: object) -> PackageRepository:
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            monkeypatch.setattr(pip, "sys", SimpleNamespace(executable=str(pip_cli), stderr=stderr))
+            package = PipSourcePackage.from_repo(source)
+        repo = PackageRepository()
+        repo.add(package)
+        return repo
+
+    monkeypatch.setattr(_cli, "resolve", resolve)
+    monkeypatch.setattr(_cli, "DBPackageCache", MagicMock())
+    monkeypatch.setattr(sys, "argv", ["it-depends", "--trust", "--log-level", "info", "pip:example"])
+    _cli.main()
+    stdout, stderr = capfd.readouterr()
+    assert "pip:example" in json.loads(stdout)
+    assert "wheel-progress" in stderr

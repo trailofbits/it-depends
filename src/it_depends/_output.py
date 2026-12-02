@@ -5,23 +5,35 @@ from __future__ import annotations
 import logging
 import sys
 import traceback
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from threading import RLock
 from typing import TYPE_CHECKING
 
-from loguru import logger as dependency_logger
-from loguru._defaults import LOGURU_AUTOINIT
-
 from it_depends.reporting import Diagnostic, Event, Progress, Severity, emit, has_reporter, plain_text
-
-_default_loguru_sink: int | None = 0 if LOGURU_AUTOINIT and sys.stderr is not None else None
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from typing import TextIO
 
     import loguru
+
+_dependency_logger: loguru.Logger | None
+try:
+    from loguru import logger
+    from loguru._defaults import LOGURU_AUTOINIT
+except ModuleNotFoundError as error:
+    if error.name != "loguru":
+        raise
+    _dependency_logger = None
+    LOGURU_AUTOINIT = False
+else:
+    _dependency_logger = logger
+
+_default_loguru_sink: int | None = 0 if LOGURU_AUTOINIT and sys.stderr is not None else None
+_adapters = ExitStack()
+_adapter_lock = RLock()
+_adapter_users = 0
 
 
 class PlainReporter:
@@ -70,9 +82,24 @@ class PlainReporter:
 
 class _LoggingBridge(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
+        if not has_reporter():
+            self._emit_last_resort(record)
+            return
         severity = min(Severity, key=lambda value: abs(value - record.levelno))
         detail = "".join(traceback.format_exception(*record.exc_info)) if record.exc_info else ""
         emit(Diagnostic(severity, record.name, record.getMessage(), detail))
+
+    def _emit_last_resort(self, record: logging.LogRecord) -> None:
+        """Preserve fallback output when this bridge is the only reachable handler."""
+        fallback = logging.lastResort
+        if fallback is None or record.levelno < fallback.level:
+            return
+        current: logging.Logger | None = logging.getLogger(record.name)
+        while current is not None:
+            if any(handler is not self for handler in current.handlers):
+                return
+            current = current.parent if current.propagate else None
+        fallback.handle(record)
 
 
 def _loguru_message(message: loguru.Message) -> None:
@@ -101,6 +128,10 @@ def _unreported_stderr(message: loguru.Message) -> None:
 @contextmanager
 def _loguru_reporting() -> Iterator[None]:
     global _default_loguru_sink  # noqa: PLW0603 - Track only the default sink owned by Loguru.
+    dependency_logger = _dependency_logger
+    if dependency_logger is None:
+        yield
+        return
     sink = dependency_logger.add(
         _loguru_message,
         level="DEBUG",
@@ -125,21 +156,31 @@ def _loguru_reporting() -> Iterator[None]:
 
 
 @contextmanager
-def third_party_reporting() -> Iterator[None]:
-    """Route dependency diagnostics for this CLI run without resetting root handlers."""
+def _stdlib_reporting() -> Iterator[None]:
     handler = _LoggingBridge()
-    names = ("docker", "urllib3", "httpx", "unearth")
-    loggers = [logging.getLogger(name) for name in names]
-    previous = [(logger.level, logger.propagate) for logger in loggers]
-    for logger in loggers:
-        logger.addHandler(handler)
-        logger.setLevel(logging.DEBUG)
-        logger.propagate = False
+    with ExitStack() as cleanup:
+        for name in ("docker", "urllib3", "httpx", "unearth"):
+            dependency_namespace = logging.getLogger(name)
+            dependency_namespace.addHandler(handler)
+            cleanup.callback(dependency_namespace.removeHandler, handler)
+        yield
+
+
+@contextmanager
+def third_party_reporting() -> Iterator[None]:
+    """Route dependency diagnostics using the current analysis context."""
+    global _adapter_users  # noqa: PLW0603 - Share adapter installation across CLI sessions.
+    with _adapter_lock:
+        if _adapter_users == 0:
+            with ExitStack() as adapters:
+                adapters.enter_context(_stdlib_reporting())
+                adapters.enter_context(_loguru_reporting())
+                _adapters.callback(adapters.pop_all().close)
+        _adapter_users += 1
     try:
-        with _loguru_reporting():
-            yield
+        yield
     finally:
-        for logger, (level, propagate) in zip(loggers, previous, strict=True):
-            logger.removeHandler(handler)
-            logger.setLevel(level)
-            logger.propagate = propagate
+        with _adapter_lock:
+            _adapter_users -= 1
+            if _adapter_users == 0:
+                _adapters.close()
