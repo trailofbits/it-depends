@@ -18,7 +18,6 @@ if TYPE_CHECKING:
 
     import loguru
 
-_dependency_logger: loguru.Logger | None
 try:
     from loguru import logger
     from loguru._defaults import LOGURU_AUTOINIT
