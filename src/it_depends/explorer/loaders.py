@@ -41,6 +41,7 @@ class _Component(BaseModel):
 
     name: str
     version: str = ""
+    version_range: str = Field(default="", alias="versionRange")
     group: str = ""
     purl: str = ""
     bom_ref: str | None = Field(default=None, alias="bom-ref")
@@ -53,8 +54,13 @@ class _Relationship(BaseModel):
     dependsOn: list[str] = Field(default_factory=list)  # noqa: N815 - CycloneDX field name.
 
 
+class _Tools(BaseModel):
+    components: list[_Component] = Field(default_factory=list)
+
+
 class _Metadata(BaseModel):
     component: _Component | None = None
+    tools: _Tools | list[object] | None = None
 
 
 class _VersionStatus(BaseModel):
@@ -143,7 +149,7 @@ def _native(document: object) -> SavedGraph:
     for group, versions in packages.items():
         for version, package in versions.items():
             if group != f"{package.source}:{package.name}" or version != package.version:
-                msg = f"Inconsistent package identity for {group}@{version}"
+                msg = f"Inconsistent package identity for {group!r}@{version!r}"
                 raise ValueError(msg)
             edges = []
             for target, constraint in package.dependencies.items():
@@ -170,6 +176,8 @@ def _components(bom: _CycloneDX) -> dict[str, _Component]:
     pending = deque(bom.components)
     if bom.metadata.component is not None:
         pending.appendleft(bom.metadata.component)
+    if isinstance(bom.metadata.tools, _Tools):
+        pending.extend(bom.metadata.tools.components)
     components: dict[str, _Component] = {}
     anonymous = 0
     while pending:
@@ -206,6 +214,7 @@ def _component_node(key: str, component: _Component, root: _Component | None) ->
         node_id=key,
         name=name,
         version=component.version,
+        version_range=component.version_range,
         ecosystem=source if separator and source in _ECOSYSTEMS else "",
         reference=component.bom_ref or "",
         purl=component.purl,

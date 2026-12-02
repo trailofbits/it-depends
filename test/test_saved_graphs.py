@@ -283,7 +283,10 @@ def test_nested_and_anonymous_cyclonedx_components_do_not_invent_edges(tmp_path:
             {
                 "bomFormat": "CycloneDX",
                 "specVersion": "1.7",
-                "metadata": {"component": {"name": "root", "components": [{"name": "contained"}]}},
+                "metadata": {
+                    "component": {"name": "root", "components": [{"name": "contained"}]},
+                    "tools": [{"name": "legacy-tool", "version": "1.0"}],
+                },
             }
         )
     )

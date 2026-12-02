@@ -22,7 +22,7 @@ from it_depends.db import DBPackageCache
 from it_depends.dependencies import Dependency, SourceRepository, resolve, resolve_sbom, resolvers
 from it_depends.html import graph_to_html
 from it_depends.maintenance import check_maintenance_status
-from it_depends.reporting import Severity, diagnostic, reporting_session
+from it_depends.reporting import Severity, diagnostic, plain_text, reporting_session
 from it_depends.sbom import cyclonedx_to_json
 from it_depends.trust import TrustError, require_trust
 
@@ -250,7 +250,7 @@ def _explore(settings: Settings) -> None:
     try:
         graph = load_saved(Path(settings.target))
     except ValueError as error:
-        sys.stderr.write(f"{error}\n")
+        sys.stderr.write(plain_text(str(error)) + "\n")
         sys.exit(2)
     app = SavedExplorer(graph, settings.target)
     app.run()

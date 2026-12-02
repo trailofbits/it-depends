@@ -160,7 +160,7 @@ class SavedExplorer(App[None]):
 
     @staticmethod
     def _search_text(node: SavedNode) -> str:
-        return f"{node.group} {node.version} {node.reference} {node.purl}".casefold()
+        return f"{node.group} {node.version} {node.version_range} {node.reference} {node.purl}".casefold()
 
     def on_tree_node_expanded(self, event: Tree.NodeExpanded[_Selection]) -> None:
         """Create only the branch the user chooses to expand."""
@@ -174,9 +174,7 @@ class SavedExplorer(App[None]):
         if selection.kind == "group" and self.group_nodes.get(selection.key) is tree_node:
             for key in self.members[selection.key]:
                 node = self.graph.nodes[key]
-                label = node.version or "Version not recorded"
-                if node.missing:
-                    label = "Missing component record"
+                label = "Missing component record" if node.missing else node.version_label
                 self.primary[key] = tree_node.add(
                     Text(plain_text(label)),
                     _Selection("component", key),

@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterator
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,7 @@ class SavedNode:
     node_id: str
     name: str
     version: str = ""
+    version_range: str = ""
     ecosystem: str = ""
     reference: str = ""
     purl: str = ""
@@ -43,9 +45,41 @@ class SavedNode:
         return f"{self.ecosystem}:{self.name}" if self.ecosystem else self.name
 
     @property
+    def version_label(self) -> str:
+        """Describe the saved version or range for component selection."""
+        if self.version:
+            return self.version
+        if self.version_range:
+            return f"Version range: {self.version_range}"
+        return "Version not recorded"
+
+    @property
     def label(self) -> str:
         """Return a readable component label."""
-        return f"{self.group}@{self.version}" if self.version else self.group
+        if self.version:
+            return f"{self.group}@{self.version}"
+        if self.version_range:
+            return f"{self.group} ({self.version_label})"
+        return self.group
+
+
+class _Incoming(Mapping[str, tuple[str, ...]]):
+    """Resolve a component's parents from lists shared by matching targets."""
+
+    def __init__(self, parents: dict[str, list[tuple[str, ...]]]) -> None:
+        self._parents = parents
+
+    def __getitem__(self, node_id: str) -> tuple[str, ...]:
+        groups = self._parents[node_id]
+        if len(groups) == 1:
+            return groups[0]
+        return tuple(sorted({parent for group in groups for parent in group}))
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._parents)
+
+    def __len__(self) -> int:
+        return len(self._parents)
 
 
 @dataclass(frozen=True)
@@ -59,17 +93,24 @@ class SavedGraph:
 
 
 def saved_graph(kind: str, nodes: dict[str, SavedNode]) -> SavedGraph:
-    """Index a loaded document without inferring additional dependency relationships."""
+    """Index the saved relationships, sharing parent lists for reused target tuples."""
     groups: dict[str, list[str]] = defaultdict(list)
-    incoming: dict[str, set[str]] = defaultdict(set)
+    matches: dict[int, tuple[tuple[str, ...], set[str]]] = {}
     for node in nodes.values():
         groups[node.group].append(node.node_id)
         for edge in node.edges:
-            for target in edge.targets:
-                incoming[target].add(node.node_id)
+            if edge.targets:
+                _, parents = matches.setdefault(id(edge.targets), (edge.targets, set()))
+                parents.add(node.node_id)
+
+    incoming: dict[str, list[tuple[str, ...]]] = defaultdict(list)
+    for targets, parents in matches.values():
+        shared_parents = tuple(sorted(parents))
+        for target in targets:
+            incoming[target].append(shared_parents)
     return SavedGraph(
         kind,
         MappingProxyType(nodes),
         MappingProxyType({name: tuple(ids) for name, ids in sorted(groups.items())}),
-        MappingProxyType({name: tuple(sorted(ids)) for name, ids in incoming.items()}),
+        _Incoming(dict(incoming)),
     )

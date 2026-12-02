@@ -3,6 +3,7 @@
 import asyncio
 import json
 import sys
+import tracemalloc
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -77,6 +78,95 @@ def test_empty_document_and_quit_do_not_wait_for_analysis(tmp_path: Path) -> Non
 
     asyncio.run(scenario())
     assert app.return_code == 0
+
+
+@pytest.mark.parametrize("feature", ["tool", "version-range"])
+def test_explorer_shows_tools_and_external_ranges(tmp_path: Path, feature: str) -> None:
+    version_range = "vers:npm/>=1.0.0|<2.0.0"
+    document = {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.7",
+        "metadata": {
+            "tools": {"components": [{"type": "application", "name": "builder", "version": "3.2", "bom-ref": "tool"}]}
+        },
+        "components": [
+            {"type": "application", "name": "app", "version": "1", "bom-ref": "app"},
+            {"type": "library", "name": "library", "isExternal": True, "versionRange": version_range},
+        ],
+        "dependencies": [{"ref": "app", "dependsOn": ["tool"]}],
+    }
+    path = tmp_path / "bom.json"
+    path.write_text(json.dumps(document))
+    graph = load_saved(path)
+    app = SavedExplorer(graph, str(path))
+
+    async def scenario() -> None:
+        async with app.run_test() as pilot:
+            detail = app.query_one("#details", Static)
+            if feature == "tool":
+                await pilot.press("/", "a", "p", "p", "enter", "right", "down")
+                await pilot.press("right", "down", "down", "enter")
+                await pilot.pause()
+                assert "builder@3.2" in str(detail.content)
+            else:
+                await pilot.press("/")
+                app.query_one("#search", Input).value = version_range
+                await pilot.press("enter", "right", "down")
+                assert f"Version range: {version_range}" in str(detail.content)
+
+    asyncio.run(scenario())
+
+
+def test_required_by_shares_large_native_match_sets(tmp_path: Path) -> None:
+    count = 1_000
+    versions = [f"1.0.{index}" for index in range(count)]
+    packages = {}
+    for name, dependencies in (("parent", {"pip:lib": "*"}), ("lib", {})):
+        packages[f"pip:{name}"] = {
+            version: {
+                "name": name,
+                "source": "pip",
+                "version": version,
+                "dependencies": dependencies,
+            }
+            for version in versions
+        }
+    path = tmp_path / "large.json"
+    path.write_text(json.dumps(packages))
+    tracemalloc.start()
+    try:
+        graph = load_saved(path)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    maximum_peak = 24 * 1024**2
+    assert peak < maximum_peak
+    library_ids = graph.groups["pip:lib"]
+    expected = tuple(sorted(graph.groups["pip:parent"]))
+    assert graph.incoming[library_ids[0]] == graph.incoming[library_ids[-1]] == expected
+    app = SavedExplorer(graph, str(path))
+    node = graph.nodes[library_ids[0]]
+    detail = app._details(node).plain  # noqa: SLF001 - Exercise the details pane's formatter.
+    required_by = detail.partition("\nRequired by\n")[2].splitlines()
+    assert required_by == [f"  {graph.nodes[parent].label}" for parent in expected]
+
+
+def test_invalid_explorer_key_reports_a_safe_usage_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    key = "pip:unmatched\x00key"
+    path = tmp_path / "invalid.json"
+    path.write_text(json.dumps({key: {"1": {"name": "example", "source": "pip", "version": "1"}}}))
+    monkeypatch.setattr(sys, "argv", ["it-depends", "--explore", str(path)])
+    monkeypatch.setattr(_cli, "interactive_terminal", lambda: True)
+    with pytest.raises(SystemExit) as raised:
+        _cli.main()
+    assert raised.value.code == _USAGE_ERROR
+    output = capsys.readouterr()
+    assert "Inconsistent package identity" in output.err
+    assert r"pip:unmatched\x00key" in output.err
+    assert "\x00" not in output.err
+    assert output.out == ""
 
 
 def test_explorer_cli_never_requests_trust_or_analyzes(
