@@ -191,28 +191,38 @@ def test_configure_file_cannot_overwrite_source_file(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(shutil.which("cmake") is None, reason="Requires CMake")
-def test_configure_probe_inherits_working_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_configure_subprocess_writes_relative_output_in_build_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     (tmp_path / "CMakeLists.txt").write_text(
         "cmake_minimum_required(VERSION 3.16)\nproject(sample NONE)\n"
-        'execute_process(COMMAND "${CMAKE_COMMAND}" -E cat version.txt\n'
-        "    OUTPUT_VARIABLE version OUTPUT_STRIP_TRAILING_WHITESPACE RESULT_VARIABLE status)\n"
-        'if(NOT status EQUAL 0)\nmessage(FATAL_ERROR "could not read version")\nendif()\n'
-        'set(sample_VERSION "${version}")\n'
+        'execute_process(COMMAND "${CMAKE_COMMAND}" -E touch marker.txt)\n'
+        'if(EXISTS "${CMAKE_BINARY_DIR}/marker.txt")\nset(sample_VERSION 1.2.3)\nendif()\n'
     )
-    (tmp_path / "version.txt").write_text("1.2.3\n")
-    monkeypatch.chdir(tmp_path)
-    result = CMakeResolver().resolve_from_source(SourceRepository("."))
+    caller = tmp_path / "caller"
+    caller.mkdir()
+    monkeypatch.chdir(caller)
+    result = CMakeResolver().resolve_from_source(SourceRepository(tmp_path))
     assert result is not None
     assert str(result.version) == "1.2.3"
+    assert not (caller / "marker.txt").exists()
 
 
-def test_failed_configure_without_trace_reports_context(tmp_path: Path) -> None:
+@pytest.mark.parametrize("trace_content", [None, b""], ids=["missing", "empty"])
+def test_failed_configure_without_trace_reports_context(tmp_path: Path, trace_content: bytes | None) -> None:
     (tmp_path / "CMakeLists.txt").write_text("project(sample NONE)\n")
-    result = subprocess.CompletedProcess(["cmake"], 1, stdout=b"", stderr=b"No generator")
+
+    def configure(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        if trace_content is not None:
+            prefix = "--trace-redirect="
+            trace_option = next(arg for arg in args if arg.startswith(prefix))
+            Path(trace_option.removeprefix(prefix)).write_bytes(trace_content)
+        return subprocess.CompletedProcess(args, 1, stdout=b"", stderr=b"No generator")
+
     resolver = CMakeResolver()
     with (
         patch.object(resolver, "_tool_path", "cmake"),
-        patch("it_depends.cmake.execute", return_value=result),
+        patch("it_depends.cmake.execute", side_effect=configure),
         pytest.raises(RuntimeError, match="CMake produced no dependency trace") as error,
     ):
         resolver.resolve_from_source(SourceRepository(tmp_path))

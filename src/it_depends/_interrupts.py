@@ -6,7 +6,7 @@ import os
 import signal
 from contextlib import contextmanager
 from threading import Event as ThreadEvent
-from threading import Thread
+from threading import Thread, current_thread, main_thread
 from typing import TYPE_CHECKING
 
 from it_depends._dashboard import RichReporter
@@ -22,6 +22,9 @@ if TYPE_CHECKING:
 @contextmanager
 def cli_interrupts(reporter: PlainReporter, commands: CommandSession) -> Iterator[None]:
     """Restore presentation on interruption; a repeated interrupt forces CLI termination."""
+    if current_thread() is not main_thread():
+        yield
+        return
     interrupted = False
     previous = signal.getsignal(signal.SIGINT)
     requested = ThreadEvent()
@@ -48,11 +51,13 @@ def cli_interrupts(reporter: PlainReporter, commands: CommandSession) -> Iterato
         raise KeyboardInterrupt
 
     try:
-        worker.start()
         signal.signal(signal.SIGINT, interrupt)
+        worker.start()
         yield
     finally:
-        signal.signal(signal.SIGINT, previous)
-        requested.set()
-        if worker.is_alive():
-            worker.join()
+        try:
+            signal.signal(signal.SIGINT, previous)
+        finally:
+            requested.set()
+            if worker.is_alive():
+                worker.join()
