@@ -84,20 +84,26 @@ def vulnerabilities(repo: PackageRepository, nworkers: int | None = None) -> Pac
         # thread handle the updates.
         return (pkg, frozenset(ret))
 
-    with (
-        ThreadPoolExecutor(max_workers=nworkers) as executor,
-        Task("Checking for vulnerabilities", unit="packages").running() as t,
-    ):
-        futures = {executor.submit(in_context(_get_vulninfo, pkg)): pkg for pkg in repo}
-        t.set_total(len(futures))
+    with Task("Checking for vulnerabilities", unit="packages").running() as t:
+        executor = ThreadPoolExecutor(max_workers=nworkers)
+        try:
+            futures = [executor.submit(in_context(_get_vulninfo, pkg)) for pkg in repo]
+            t.set_total(len(futures))
 
-        for future in as_completed(futures):
-            try:
-                t.advance(1)
-                pkg, vulns = future.result()
-            except Exception:  # noqa: BLE001, PERF203 - Report each failed lookup and continue.
-                diagnostic(Severity.ERROR, __name__, "Failed to retrieve vulnerability information", exception=True)
-            else:
-                pkg.update_vulnerabilities(vulns)
+            for future in as_completed(futures):
+                try:
+                    t.advance(1)
+                    pkg, vulns = future.result()
+                except Exception:  # noqa: BLE001, PERF203 - Report each failed lookup and continue.
+                    diagnostic(
+                        Severity.ERROR,
+                        __name__,
+                        "Failed to retrieve vulnerability information",
+                        exception=True,
+                    )
+                else:
+                    pkg.update_vulnerabilities(vulns)
+        finally:
+            executor.shutdown(wait=True, cancel_futures=True)
 
     return repo

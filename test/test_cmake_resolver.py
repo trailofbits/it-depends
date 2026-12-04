@@ -1,9 +1,18 @@
 """Tests for the CMake resolver's argument parsing and availability checks."""
 
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
 
+import pytest
+
 from it_depends.cmake import CMakeResolver
+from it_depends.reporting import Diagnostic, Event, reporting_session
+from it_depends.repository import SourceRepository
 
 
 class TestGetNames(TestCase):
@@ -100,3 +109,144 @@ class TestToolPath(TestCase):
             assert first.tool_path == "/usr/bin/cmake"
             assert second.tool_path == "/usr/bin/cmake"
         assert mock.call_count == 1
+
+
+@pytest.mark.skipif(shutil.which("cmake") is None, reason="Requires CMake")
+def test_trace_keeps_source_intact_and_reads_relative_project_files(tmp_path: Path) -> None:
+    source = tmp_path / "project"
+    source.mkdir()
+    script = tmp_path / "original"
+    script.write_text("cmake_minimum_required(VERSION 3.16)\nproject(sample NONE)\ninclude(version.cmake)\n")
+    (source / "CMakeLists.txt").symlink_to(script)
+    (source / "version.cmake").write_text("set(sample_VERSION 1.2.3)\n")
+    modified_ns = script.stat().st_mtime_ns
+    result = CMakeResolver().resolve_from_source(SourceRepository(source))
+    assert result is not None
+    assert result.name == "sample"
+    assert str(result.version) == "1.2.3"
+    assert script.stat().st_mtime_ns == modified_ns
+
+
+@pytest.mark.skipif(shutil.which("cmake") is None, reason="Requires CMake")
+@pytest.mark.parametrize("relative", ["../shared.cmake", "../../shared.cmake"])
+def test_trace_includes_dependencies_from_ancestors(tmp_path: Path, relative: str) -> None:
+    source = tmp_path / "nested" / "component with spaces"
+    source.mkdir(parents=True)
+    script = source / "CMakeLists.txt"
+    script.write_text(
+        "cmake_minimum_required(VERSION 3.16)\nproject(sample NONE)\n"
+        f'set(shared "${{CMAKE_CURRENT_LIST_DIR}}/{relative}")\n'
+        'if(EXISTS "${shared}")\ninclude("${shared}")\nendif()\n'
+    )
+    (source / relative).write_text("find_package(ItDependsTraceProbe CONFIG QUIET)\n")
+    with patch("it_depends.cmake.file_to_package", return_value="trace-probe-dev"):
+        result = CMakeResolver().resolve_from_source(SourceRepository(source))
+    assert result is not None
+    dependencies = {dependency.package_full_name for dependency in result.dependencies}
+    assert dependencies == {"ubuntu:trace-probe-dev"}
+
+
+@pytest.mark.skipif(shutil.which("cmake") is None, reason="Requires CMake")
+def test_failed_configure_reports_only_dependencies_reached(tmp_path: Path) -> None:
+    script = tmp_path / "CMakeLists.txt"
+    script.write_text(
+        "cmake_minimum_required(VERSION 3.16)\nproject(sample NONE)\n"
+        "find_package(ItDependsBefore CONFIG QUIET)\n"
+        'message(FATAL_ERROR "probe stops configure")\n'
+        "find_package(ItDependsAfter CONFIG QUIET)\n"
+    )
+    original = script.read_bytes()
+    events: list[Event] = []
+    with (
+        patch("it_depends.cmake.file_to_package", side_effect=["before-dev", "after-dev"]),
+        reporting_session(events.append),
+    ):
+        result = CMakeResolver().resolve_from_source(SourceRepository(tmp_path))
+    assert result is not None
+    dependencies = {dependency.package_full_name for dependency in result.dependencies}
+    assert dependencies == {"ubuntu:before-dev"}
+    messages = [event.message for event in events if isinstance(event, Diagnostic)]
+    assert any("dependency results may be incomplete" in message for message in messages)
+    assert any("probe stops configure" in message for message in messages)
+    assert script.read_bytes() == original
+
+
+@pytest.mark.skipif(shutil.which("cmake") is None, reason="Requires CMake")
+def test_configure_file_cannot_overwrite_source_file(tmp_path: Path) -> None:
+    (tmp_path / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.16)\nproject(sample NONE)\n"
+        'configure_file(new.in "${CMAKE_CURRENT_SOURCE_DIR}/generated.txt" COPYONLY)\n'
+    )
+    (tmp_path / "new.in").write_text("regenerated\n")
+    generated = tmp_path / "generated.txt"
+    generated.write_text("original\n")
+    events: list[Event] = []
+    with reporting_session(events.append):
+        result = CMakeResolver().resolve_from_source(SourceRepository(tmp_path))
+    assert result is not None
+    assert generated.read_text() == "original\n"
+    assert any(
+        isinstance(event, Diagnostic) and "dependency results may be incomplete" in event.message for event in events
+    )
+
+
+@pytest.mark.skipif(shutil.which("cmake") is None, reason="Requires CMake")
+def test_configure_subprocess_writes_relative_output_in_build_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "CMakeLists.txt").write_text(
+        "cmake_minimum_required(VERSION 3.16)\nproject(sample NONE)\n"
+        'execute_process(COMMAND "${CMAKE_COMMAND}" -E touch marker.txt)\n'
+        'if(EXISTS "${CMAKE_BINARY_DIR}/marker.txt")\nset(sample_VERSION 1.2.3)\nendif()\n'
+    )
+    caller = tmp_path / "caller"
+    caller.mkdir()
+    monkeypatch.chdir(caller)
+    result = CMakeResolver().resolve_from_source(SourceRepository(tmp_path))
+    assert result is not None
+    assert str(result.version) == "1.2.3"
+    assert not (caller / "marker.txt").exists()
+
+
+@pytest.mark.parametrize("trace_content", [None, b""], ids=["missing", "empty"])
+def test_failed_configure_without_trace_reports_context(tmp_path: Path, trace_content: bytes | None) -> None:
+    (tmp_path / "CMakeLists.txt").write_text("project(sample NONE)\n")
+
+    def configure(args: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        if trace_content is not None:
+            prefix = "--trace-redirect="
+            trace_option = next(arg for arg in args if arg.startswith(prefix))
+            Path(trace_option.removeprefix(prefix)).write_bytes(trace_content)
+        return subprocess.CompletedProcess(args, 1, stdout=b"", stderr=b"No generator")
+
+    resolver = CMakeResolver()
+    with (
+        patch.object(resolver, "_tool_path", "cmake"),
+        patch("it_depends.cmake.execute", side_effect=configure),
+        pytest.raises(RuntimeError, match="CMake produced no dependency trace") as error,
+    ):
+        resolver.resolve_from_source(SourceRepository(tmp_path))
+    assert str(tmp_path) in str(error.value)
+    assert "No generator" in str(error.value)
+
+
+@pytest.mark.skipif(shutil.which("cmake") is None, reason="Requires CMake")
+def test_abrupt_exit_during_configure_preserves_cmake_input(tmp_path: Path) -> None:
+    source = tmp_path / "CMakeLists.txt"
+    source.write_text("project(original NONE)\n")
+    code = """
+import os, sys
+from pathlib import Path
+from it_depends import cmake
+from it_depends.repository import SourceRepository
+cmake.execute = lambda *args, **kwargs: os._exit(130)
+cmake.CMakeResolver().resolve_from_source(SourceRepository(Path(sys.argv[1])))
+"""
+    scratch = tmp_path / "temp"
+    scratch.mkdir()
+    result = subprocess.run(
+        [sys.executable, "-c", code, str(tmp_path)], env=os.environ | {"TMPDIR": str(scratch)}, check=False
+    )
+    expected_status = 130
+    assert result.returncode == expected_status
+    assert source.read_text() == "project(original NONE)\n"

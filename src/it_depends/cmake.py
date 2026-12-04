@@ -3,19 +3,17 @@
 from __future__ import annotations
 
 import re
-import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from it_depends._commands import run_command as execute
 from it_depends.reporting import Severity, diagnostic
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
     from it_depends.models import Package
-from os import chdir
 
 from it_depends.ubuntu.apt import (
     cached_file_to_package as file_to_package,
@@ -50,11 +48,57 @@ from it_depends.dependencies import (
 from it_depends.ubuntu.docker import run_command
 
 
+def _configure_trace(cmake: str, project: Path) -> str:
+    """Trace configuration in the original source tree with a temporary build directory."""
+    with tempfile.TemporaryDirectory() as directory:
+        scratch = Path(directory)
+        project = project.absolute()
+        build = scratch / "build"
+        build.mkdir()
+        output = scratch / "trace"
+        result = execute(
+            [
+                cmake,
+                "-DCMAKE_DISABLE_SOURCE_CHANGES:BOOL=ON",
+                "--trace-expand",
+                f"--trace-redirect={output}",
+                "-S",
+                str(project),
+                "-B",
+                str(build),
+            ],
+            cwd=build,
+            check=False,
+            capture_output=True,
+        )
+        status = result.returncode
+        try:
+            trace = output.read_text(encoding="utf-8", errors="replace")
+        except FileNotFoundError:
+            trace = ""
+        if status or not trace:
+            stdout = result.stdout.decode("utf-8", errors="replace")
+            stderr = result.stderr.decode("utf-8", errors="replace")
+            details = f"{stdout}\n{stderr}".strip()
+            if not trace:
+                msg = f"CMake produced no dependency trace for {project} (exit {status})."
+                raise RuntimeError(f"{msg}\n{details}".rstrip())
+            diagnostic(
+                Severity.ERROR,
+                __name__,
+                "CMake configure failed for %s (exit %s), so dependency results may be incomplete.\n%s",
+                project,
+                status,
+                details,
+            )
+        return trace
+
+
 class CMakeResolver(DependencyResolver):
     """Parse CMakeLists.txt in a cmake-based repository.
 
-    CMakeLists.txt is patched so no errors are fatal and then we trace cmake
-    attempts to find the needed software.
+    CMake traces dependency lookups with its source-tree write checks enabled.
+    If configuration fails, the trace contains the lookups reached before CMake stopped.
 
     Every traced command is translated in a search to a specific file in the list
     of ubuntu packages. For example CHECK_INCLUDE_FILE(.. pthread ..) will look
@@ -411,62 +455,9 @@ class CMakeResolver(DependencyResolver):
         if cmake_parsing is None:
             msg = "cmake resolver invoked without parse_cmake installed"
             raise RuntimeError(msg)
-        cmake_path = self.tool_path
-
         path = repo.path
         diagnostic(Severity.INFO, __name__, "Getting dependencies for cmake repo %s", path)
-        apath = str(path.absolute())
-        orig_dir = Path.cwd()
-        try:
-            with tempfile.TemporaryDirectory() as tmpdirname:
-                diagnostic(Severity.DEBUG, __name__, "Created temporary directory %s", tmpdirname)
-                # This is a hack to modify the original cmake language temporarily
-                # TODO(@evandowning): Think a better way that does not modify the original repo  # noqa: FIX002
-                # Maybe use newer cmake feature:
-                # https://cmake.org/cmake/help/latest/manual/cmake-file-api.7.html#manual:cmake-file-api(7)
-                orig_cmakelists = Path(apath) / "CMakeLists.txt"
-                backup = Path(tmpdirname) / "backup"
-                shutil.copyfile(orig_cmakelists, backup)
-                output = Path(tmpdirname) / "output"
-                build_dir = Path(tmpdirname) / "build"
-                build_dir.mkdir()
-                try:
-                    # Replaces the message function by a no-op
-                    # Not that message(FATAL_ERROR ...) terminates cmake
-                    with orig_cmakelists.open("r+") as cmake_lists:
-                        patched = """function(message)\nendfunction()\n"""
-                        patched += cmake_lists.read()
-                        cmake_lists.seek(0)
-                        cmake_lists.write(patched)
-                        cmake_lists.flush()
-                    cmake_lists.close()
-                    p = subprocess.run(
-                        [
-                            cmake_path,
-                            "-Wno-dev",
-                            "--trace",
-                            "--trace-expand",
-                            f"--trace-redirect={output}",
-                            apath,
-                        ],
-                        check=False,
-                        capture_output=True,
-                        cwd=build_dir,
-                    )
-                    if p.returncode != 0:
-                        diagnostic(
-                            Severity.ERROR,
-                            __name__,
-                            "Error running cmake:\n%s\n%s",
-                            p.stdout.decode("utf-8"),
-                            p.stderr.decode("utf-8"),
-                        )
-                    with output.open() as outfd:
-                        trace = outfd.read()
-                finally:
-                    shutil.copyfile(backup, orig_cmakelists)
-        finally:
-            chdir(orig_dir)
+        trace = _configure_trace(self.tool_path, path)
 
         package_name = None
         package_version = None
