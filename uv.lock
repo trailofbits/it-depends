@@ -494,7 +494,7 @@ wheels = [
 
 [[package]]
 name = "cyclonedx-python-lib"
-version = "11.13.0"
+version = "11.14.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "license-expression" },
@@ -503,9 +503,9 @@ dependencies = [
     { name = "sortedcontainers" },
     { name = "typing-extensions", marker = "python_full_version < '3.13'" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/4e/7f/a09cf54454f1ab46c3c0c37626a8cff9258b24835a6ed9054dfc22ba8e6c/cyclonedx_python_lib-11.13.0.tar.gz", hash = "sha256:f347c0499befdef9f8265fecc796907c1cbe211bd7d94f576e1596a70d040c36", size = 1468611, upload-time = "2026-11-26T11:15:50.356Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/db/01/8f498378c712632b3f4d022c464412831ebf3485516f3cbf0e8e1cf08062/cyclonedx_python_lib-11.14.0.tar.gz", hash = "sha256:c8b4bf9c27c560e501b2070bb3f2513b653d65351e8516ae88fe3788efda30b9", size = 1469729, upload-time = "2026-11-30T16:19:33.122Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8f/af/29802c29d7232c14fb5ade323054c0704dc17fcd5d1645e99fa903948f17/cyclonedx_python_lib-11.13.0-py3-none-any.whl", hash = "sha256:e0aaeb8c9c2303af93764cefb4bc7b845ab77673540e7aaa6a650e43733ad7a7", size = 539788, upload-time = "2026-11-26T11:15:48.855Z" },
+    { url = "https://files.pythonhosted.org/packages/08/91/125e78ce5fc4727a42c66d13d5acfb43a0863a88b6db3d9c2759284f6fcd/cyclonedx_python_lib-11.14.0-py3-none-any.whl", hash = "sha256:c0ead422aba6888b749fa167e05fb08914d08eca54e68790099efd68637263f6", size = 539958, upload-time = "2026-11-30T16:19:31.582Z" },
 ]
 
 [[package]]
