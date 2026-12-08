@@ -7,6 +7,7 @@ import sys
 import traceback
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
+from importlib import import_module, util
 from threading import RLock
 from typing import TYPE_CHECKING
 
@@ -14,9 +15,13 @@ from it_depends.reporting import Diagnostic, Event, Progress, Severity, emit, ha
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from typing import TextIO
+    from typing import Protocol, TextIO
 
     import loguru
+
+    class _BoundLogger(Protocol):
+        def bind(self, **values: object) -> _BoundLogger: ...
+
 
 try:
     from loguru import logger
@@ -101,6 +106,40 @@ class _LoggingBridge(logging.Handler):
         fallback.handle(record)
 
 
+class _LegacyJohnnydepLogger:
+    """Deliver JohnnyDep's structlog messages through the active reporter."""
+
+    def __init__(self, original: _BoundLogger, source: str) -> None:
+        self.original = original
+        self.source = source
+
+    def bind(self, **values: object) -> _LegacyJohnnydepLogger:
+        """Keep JohnnyDep's bound context for calls outside a reporting session."""
+        return _LegacyJohnnydepLogger(self.original.bind(**values), self.source)
+
+    def __getattr__(self, name: str) -> object:
+        method = getattr(self.original, name)
+        severity = {
+            "debug": Severity.DEBUG,
+            "info": Severity.INFO,
+            "warning": Severity.WARNING,
+            "warn": Severity.WARNING,
+            "error": Severity.ERROR,
+            "exception": Severity.ERROR,
+            "critical": Severity.CRITICAL,
+        }.get(name)
+        if severity is None:
+            return method
+
+        def report(message: object, *args: object, **kwargs: object) -> object:
+            if not has_reporter():
+                return method(message, *args, **kwargs)
+            emit(Diagnostic(severity, self.source, str(message)))
+            return None
+
+        return report
+
+
 def _loguru_message(message: loguru.Message) -> None:
     record = message.record
     severity = min(Severity, key=lambda value: abs(value - record["level"].no))
@@ -166,6 +205,20 @@ def _stdlib_reporting() -> Iterator[None]:
 
 
 @contextmanager
+def _legacy_johnnydep_reporting() -> Iterator[None]:
+    if util.find_spec("johnnydep.pipper") is None:
+        yield
+        return
+    with ExitStack() as cleanup:
+        for name, attribute in (("johnnydep.lib", "logger"), ("johnnydep.pipper", "log")):
+            module = import_module(name)
+            original = getattr(module, attribute)
+            setattr(module, attribute, _LegacyJohnnydepLogger(original, name))
+            cleanup.callback(setattr, module, attribute, original)
+        yield
+
+
+@contextmanager
 def third_party_reporting() -> Iterator[None]:
     """Route dependency diagnostics using the current analysis context."""
     global _adapter_users  # noqa: PLW0603 - Share adapter installation across CLI sessions.
@@ -174,6 +227,7 @@ def third_party_reporting() -> Iterator[None]:
             with ExitStack() as adapters:
                 adapters.enter_context(_stdlib_reporting())
                 adapters.enter_context(_loguru_reporting())
+                adapters.enter_context(_legacy_johnnydep_reporting())
                 _adapters.callback(adapters.pop_all().close)
         _adapter_users += 1
     try:

@@ -66,7 +66,7 @@ Source = "https://github.com/trailofbits/it-depends"
 exclude-newer = "1 week"
 
 [tool.pytest.ini_options]
-norecursedirs = ["test/repos"]
+norecursedirs = ["test/repos", ".hypothesis"]
 # These tests are synchronous; the unused AnyIO plugin imports a deprecated pytest API.
 addopts = ["-p", "no:anyio"]
 filterwarnings = [

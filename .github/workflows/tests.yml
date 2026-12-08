@@ -37,3 +37,25 @@ jobs:
 
       - name: test
         run: make test INSTALL_EXTRA=test
+
+  minimum-johnnydep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      - name: Install Python 3.13
+        run: uv python install 3.13
+
+      - name: Install with minimum JohnnyDep
+        run: |
+          uv venv .venv-minimum --python 3.13
+          uv pip install --python .venv-minimum/bin/python '.[test]' 'johnnydep==1.20.6' \
+            'setuptools==84.2.1' 'wheel==0.48.0'
+
+      - name: Check JSON stdout
+        run: .venv-minimum/bin/python -m pytest -q -p no:anyio test/test_minimum_johnnydep.py
