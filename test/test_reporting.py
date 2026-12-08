@@ -16,7 +16,7 @@ import pytest
 from docker.errors import ImageNotFound
 from loguru import logger as dependency_logger
 
-from it_depends import _cli, pip
+from it_depends import _cli, _output, pip
 from it_depends._output import PlainReporter, third_party_reporting
 from it_depends.cache import PackageRepository
 from it_depends.docker import DockerContainer
@@ -169,6 +169,40 @@ def test_host_thread_retains_logging_during_overlapping_reporting(
         "host after",
     ]
     assert [event.message for event in events if isinstance(event, Diagnostic)] == ["analysis only once"]
+
+
+def test_legacy_johnnydep_diagnostics_respect_reporting_scope(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class LegacyLogger:
+        def bind(self, **_values: object) -> "LegacyLogger":
+            return self
+
+        def info(self, message: str) -> None:
+            sys.stdout.write(f"{message}\n")
+
+        def warning(self, message: str) -> None:
+            sys.stdout.write(f"{message}\n")
+
+    lib = SimpleNamespace(logger=LegacyLogger())
+    pipper = SimpleNamespace(log=LegacyLogger())
+    originals = (lib.logger, pipper.log)
+    modules = {"johnnydep.lib": lib, "johnnydep.pipper": pipper}
+    monkeypatch.setattr(_output.util, "find_spec", lambda _name: object())
+    monkeypatch.setattr(_output, "import_module", modules.__getitem__)
+    events: list[Event] = []
+
+    with reporting_session(events.append), third_party_reporting(), ThreadPoolExecutor() as pool:
+        lib.logger.bind(dist="fixture").info("init johnnydist")
+        pipper.log.warning("failed to get versions")
+        pool.submit(lib.logger.info, "host during").result()
+
+    assert (lib.logger, pipper.log) == originals
+    assert [(event.severity, event.message) for event in events if isinstance(event, Diagnostic)] == [
+        (Severity.INFO, "init johnnydist"),
+        (Severity.WARNING, "failed to get versions"),
+    ]
+    assert capsys.readouterr().out == "host during\n"
 
 
 def test_repeated_cli_sessions_capture_johnnydep_without_duplicate_stderr(
