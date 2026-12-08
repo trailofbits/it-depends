@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import sys
 import webbrowser
 from pathlib import Path
@@ -223,6 +224,13 @@ def main() -> None:
             reporter.stop()
 
 
+def _input_with_signal_checks() -> str:
+    if os.name == "posix":
+        while not select.select([sys.stdin], [], [], 0.1)[0]:
+            pass
+    return input()
+
+
 def _approve_partial() -> bool:
     if not interactive_terminal():
         return False
@@ -230,7 +238,7 @@ def _approve_partial() -> bool:
         sys.stderr.write("Output the partial results? [y/N] ")
         sys.stderr.flush()
         try:
-            choice = input().strip().lower()
+            choice = _input_with_signal_checks().strip().lower()
         except EOFError:
             return False
         if choice in {"y", "yes"}:

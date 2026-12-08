@@ -163,6 +163,58 @@ def test_interrupt_exports_only_approved_partial_results(answer: bytes | None, m
                 process.wait()
 
 
+_OTHER_THREAD_SIGNAL_SCRIPT = """
+import os
+import signal
+import sys
+from threading import Thread, get_ident
+from it_depends import _cli
+from it_depends._commands import CommandSession
+from it_depends._interrupts import cli_interrupts
+from it_depends._output import PlainReporter
+
+_cli.interactive_terminal = lambda: True
+def trigger():
+    os.read(int(sys.argv[1]), 1)
+    signal.pthread_kill(get_ident(), signal.SIGINT)
+
+with CommandSession().running() as commands, cli_interrupts(PlainReporter(), commands):
+    try:
+        os.kill(os.getpid(), signal.SIGINT)
+    except KeyboardInterrupt:
+        pass
+    Thread(target=trigger, daemon=True).start()
+    _cli._approve_partial()
+"""
+
+
+def test_second_interrupt_reaches_partial_prompt_when_signal_targets_worker() -> None:
+    control_read, control_write = os.pipe()
+    process = subprocess.Popen(
+        [sys.executable, "-c", _OTHER_THREAD_SIGNAL_SCRIPT, str(control_read)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        pass_fds=(control_read,),
+    )
+    try:
+        os.close(control_read)
+        assert process.stderr is not None
+        read_until(process.stderr.fileno(), b"partial results?")
+        os.write(control_write, b"x")
+        expected_status = 130
+        assert process.wait(timeout=5) == expected_status
+    finally:
+        os.close(control_write)
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        if process.stdin is not None:
+            process.stdin.close()
+        if process.stderr is not None:
+            process.stderr.close()
+
+
 _REFRESH_INTERRUPT_SCRIPT = """
 import os
 import signal
