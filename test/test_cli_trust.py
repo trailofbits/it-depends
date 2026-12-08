@@ -1,6 +1,8 @@
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import enumerate as active_threads
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
@@ -29,6 +31,42 @@ def resolution(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Mock:
 
 def _arguments(monkeypatch: pytest.MonkeyPatch, *arguments: str) -> None:
     monkeypatch.setattr(sys, "argv", ["it-depends", *arguments])
+
+
+def test_worker_thread_cli_does_not_start_a_cancellation_worker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = Mock()
+    monkeypatch.setattr(_cli, "_run", run)
+    _arguments(monkeypatch, "pip:demo")
+    previous = set(active_threads())
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(_cli.main).result(timeout=5)
+    run.assert_called_once()
+    assert not any(thread.name == "it-depends-cancel" for thread in set(active_threads()) - previous)
+
+
+def test_partial_cyclonedx_without_a_root_does_not_report_a_saved_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    terminal: pytest.CaptureFixture[str],
+    resolution: Mock,
+) -> None:
+    output = tmp_path / "report.json"
+    output.write_text("existing report")
+    resolution.side_effect = KeyboardInterrupt
+    _arguments(
+        monkeypatch, "pip:demo", "--trust", "--output-format", "cyclonedx", "--output-file", str(output), "--force"
+    )
+    with patch.object(_cli, "_approve_partial", return_value=True), pytest.raises(SystemExit) as raised:
+        _cli.main()
+    expected_status = 130
+    assert raised.value.code == expected_status
+    assert output.read_text() == "existing report"
+    stderr = terminal.readouterr().err
+    assert "No SBOM found" in stderr
+    assert "Output saved" not in stderr
+    assert "exported partial results" not in stderr
 
 
 def test_denial_prevents_resolution_cache_deletion_and_output(

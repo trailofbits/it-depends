@@ -3,13 +3,52 @@ import random
 import string
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+import pytest
+
 from it_depends import audit
+from it_depends.cache import PackageRepository
 from it_depends.dependencies import InMemoryPackageCache, Package, Vulnerability
+from it_depends.reporting import Event, Progress, reporting_session
 
 logger = logging.getLogger(__name__)
+
+
+def test_interrupt_cancels_audit_requests_that_have_not_started() -> None:
+    packages = PackageRepository()
+    packages.extend(Package("example", f"1.0.{index}", "pip") for index in range(6))
+    requests: list[Package] = []
+    started = threading.Event()
+    release = threading.Event()
+
+    class AuditExecutor(ThreadPoolExecutor):
+        def shutdown(self, wait: bool = True, *, cancel_futures: bool = False) -> None:  # noqa: FBT001, FBT002 - Match the executor interface.
+            super().shutdown(wait=False, cancel_futures=cancel_futures)
+            release.set()
+            super().shutdown(wait=wait)
+
+    def query(package: Package) -> tuple[Vulnerability, ...]:
+        requests.append(package)
+        started.set()
+        assert release.wait(timeout=5)
+        return ()
+
+    def interrupt(event: Event) -> None:
+        if isinstance(event, Progress) and event.total == len(packages) and not event.finished:
+            assert started.wait(timeout=5)
+            raise KeyboardInterrupt
+
+    with (
+        patch.object(audit, "ThreadPoolExecutor", AuditExecutor),
+        patch.object(audit.OSVProject, "query", side_effect=query),
+        reporting_session(interrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        audit.vulnerabilities(packages, nworkers=1)
+    assert len(requests) == 1
 
 
 def _rand_str(n: int) -> str:
