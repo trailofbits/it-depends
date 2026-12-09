@@ -46,7 +46,7 @@ test = [
     "pytest-rerunfailures",
     "pretend",
     "coverage[toml]",
-    "hypothesis==6.168.4",
+    "hypothesis==6.168.5",
 ]
 lint = [
     # 0.16 resolves string literal bindings for S310, which the `urlopen` call in
