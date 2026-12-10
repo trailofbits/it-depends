@@ -3,16 +3,20 @@
 import importlib.metadata
 import importlib.util
 import json
-import os
-import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from it_depends._cli import main
+from it_depends.pip import PipResolver
+
 
 @pytest.mark.skipif(importlib.metadata.version("johnnydep") != "1.20.6", reason="Requires minimum JohnnyDep")
-def test_minimum_johnnydep_keeps_json_stdout_clean(tmp_path: Path) -> None:
+@pytest.mark.timeout(90)
+def test_minimum_johnnydep_keeps_json_stdout_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
     assert importlib.util.find_spec("loguru") is None
     source = tmp_path / "fixture"
     source.mkdir()
@@ -20,11 +24,17 @@ def test_minimum_johnnydep_keeps_json_stdout_clean(tmp_path: Path) -> None:
         '[build-system]\nrequires = ["setuptools"]\nbuild-backend = "setuptools.build_meta"\n'
         '\n[project]\nname = "local-review-fixture"\nversion = "1.0.0"\n'
     )
-    result = subprocess.run(
+    # This test exercises JohnnyDep's wheel metadata and logging. Native tracing builds a Docker image.
+    monkeypatch.setattr(PipResolver, "docker_setup", lambda _self: None)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PIP_NO_INDEX", "1")
+    monkeypatch.setenv("PIP_NO_BUILD_ISOLATION", "false")
+    monkeypatch.setenv("PIP_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(
+        sys,
+        "argv",
         [
-            sys.executable,
-            "-m",
-            "it_depends",
+            "it-depends",
             "--trust",
             "--log-level",
             "error",
@@ -36,13 +46,8 @@ def test_minimum_johnnydep_keeps_json_stdout_clean(tmp_path: Path) -> None:
             ":memory:",
             str(source),
         ],
-        cwd=tmp_path,
-        env=os.environ | {"PIP_NO_INDEX": "1", "PIP_NO_BUILD_ISOLATION": "false", "PIP_CACHE_DIR": str(tmp_path)},
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=90,
     )
-    assert result.returncode == 0, result.stderr
-    assert "pip:local-review-fixture" in json.loads(result.stdout)
-    assert "init johnnydist" not in result.stdout
+    main()
+    stdout = capfd.readouterr().out
+    assert "pip:local-review-fixture" in json.loads(stdout)
+    assert "init johnnydist" not in stdout
