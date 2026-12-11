@@ -19,11 +19,14 @@ from sqlalchemy import (
     UniqueConstraint,
     create_engine,
     distinct,
+    inspect,
+    select,
 )
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 from .dependencies import (
+    AliasedDependency,
     Dependency,
     Package,
     PackageCache,
@@ -31,6 +34,8 @@ from .dependencies import (
 )
 
 if TYPE_CHECKING:
+    from sqlalchemy.engine import Engine
+
     from .dependencies import DependencyResolver
 from .it_depends import APP_DIRS
 
@@ -79,6 +84,7 @@ class DBDependency(Base, Dependency):
     source = Column(String, nullable=False)  # type: ignore[assignment]
     package = Column(String, nullable=False)  # type: ignore[assignment]
     semantic_version_string = Column("semantic_version", String, nullable=True)
+    alias_name: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         UniqueConstraint(
@@ -96,6 +102,22 @@ class DBDependency(Base, Dependency):
         self.source = dep.source  # type: ignore[assignment]
         self.package = dep.package  # type: ignore[assignment]
         self.semantic_version_string = str(dep.semantic_version)  # type: ignore[assignment]
+        self.alias_name = dep.alias_name if isinstance(dep, AliasedDependency) else None
+
+    def to_dependency(self) -> Dependency:
+        """Restore the dependency without losing its registry alias target."""
+        if self.alias_name is not None:
+            return AliasedDependency(
+                package=self.package,  # type: ignore[arg-type]
+                alias_name=self.alias_name,
+                source=self.source,  # type: ignore[arg-type]
+                semantic_version=self.semantic_version,
+            )
+        return Dependency(
+            package=self.package,  # type: ignore[arg-type]
+            source=self.source,  # type: ignore[arg-type]
+            semantic_version=self.semantic_version,
+        )
 
     @hybrid_property
     def semantic_version(self) -> SemanticVersion:
@@ -115,14 +137,7 @@ class DependencyMapping:
     def __init__(self, package: DBPackage) -> None:
         """Initialize dependency mapping for a package."""
         super().__init__()
-        self._deps: dict[str, Dependency] = {
-            dep.package: Dependency(
-                package=dep.package,
-                source=dep.source,
-                semantic_version=dep.semantic_version,
-            )
-            for dep in package.raw_dependencies
-        }
+        self._deps: dict[str, Dependency] = {dep.package: dep.to_dependency() for dep in package.raw_dependencies}
 
     def items(self) -> Iterator[tuple[str, Dependency]]:
         """Return iterator over (name, dependency) pairs."""
@@ -218,14 +233,7 @@ class DBPackage(Base, Package):
             source=self.source,  # type: ignore[arg-type]
             name=self.name,  # type: ignore[arg-type]
             version=self.version,
-            dependencies=(
-                Dependency(
-                    package=dep.package,
-                    semantic_version=dep.semantic_version,
-                    source=dep.source,
-                )
-                for dep in self.raw_dependencies
-            ),
+            dependencies=(dep.to_dependency() for dep in self.raw_dependencies),
         )
 
     @property
@@ -353,8 +361,51 @@ class DBPackageCache(PackageCache):
     def open(self) -> None:
         """Open the database connection."""
         db = create_engine(self.db) if isinstance(self.db, str) else self.db
+        try:
+            self._prepare_schema(db)
+        except BaseException:
+            db.dispose()
+            raise
         self._session = sessionmaker(bind=db)()
-        Base.metadata.create_all(db)
+
+    @staticmethod
+    def _prepare_schema(db: Engine) -> None:
+        """Upgrade known ordinary caches, requiring a rebuild for lost npm provenance."""
+        expected_tables = set(Base.metadata.tables)
+        with db.connect() as connection:
+            schema = inspect(connection)
+            tables = set(schema.get_table_names())
+            if expected_tables <= tables and "alias_name" in {
+                column["name"] for column in schema.get_columns("dependencies")
+            }:
+                return
+            connection.rollback()
+            # Serialize schema inspection and modification across concurrent openers.
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+            schema = inspect(connection)
+            tables = set(schema.get_table_names())
+            if tables:
+                if not expected_tables <= tables or any(
+                    {column.name for column in table.columns if column.name != "alias_name"}
+                    - {column["name"] for column in schema.get_columns(table.name)}
+                    for table in Base.metadata.sorted_tables
+                ):
+                    msg = "Unrecognized dependency cache schema; choose a new --database path."
+                    raise ValueError(msg)
+                if "alias_name" not in {column["name"] for column in schema.get_columns("dependencies")}:
+                    if any(
+                        connection.execute(select(table.c.id).where(table.c.source == "npm").limit(1)).first()
+                        for table in Base.metadata.sorted_tables
+                    ):
+                        msg = (
+                            "This legacy cache contains npm records without alias provenance. "
+                            "Rerun with --clear-cache to rebuild it, or choose a new --database path "
+                            "to retain the existing file."
+                        )
+                        raise ValueError(msg)
+                    connection.exec_driver_sql("ALTER TABLE dependencies ADD COLUMN alias_name VARCHAR")
+            Base.metadata.create_all(connection)
+            connection.commit()
 
     def close(self) -> None:
         """Close the database connection."""
