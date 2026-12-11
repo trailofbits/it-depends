@@ -90,6 +90,15 @@ it-depends pip:requests --check-maintenance
 it-depends npm:lodash --check-maintenance --stale-threshold 180
 ```
 
+### Dependency cache compatibility
+
+The SQLite cache preserves npm alias targets separately from their logical dependency names.
+Older caches that contain npm records cannot recover those targets and are left unchanged.
+Use `--clear-cache` with the original command to rebuild the selected cache, or choose a new
+`--database` path to keep the old file. Legacy caches containing only other ecosystems are
+upgraded without discarding their package, dependency, resolution, or update records.
+That one-time schema update requires write access; current caches can still be opened read-only.
+
 ## Development
 
 ```shell
