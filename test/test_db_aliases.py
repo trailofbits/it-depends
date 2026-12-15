@@ -18,6 +18,7 @@ from it_depends.db import Base, DBPackage, DBPackageCache
 from it_depends.maintenance import check_maintenance_status
 from it_depends.models import AliasedDependency, Dependency, Package
 from it_depends.npm import NPMResolver
+from it_depends.resolution import resolve
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -60,11 +61,97 @@ def test_dependency_cache_round_trip(tmp_path: Path, reader: str, *, aliased: bo
 
 def test_cache_updates_an_alias_target(tmp_path: Path) -> None:
     path = tmp_path / "cache.sqlite"
-    _save_parent(path, _dependency(aliased=True))
+    original = _dependency(aliased=True)
+    _save_parent(path, original)
+    with DBPackageCache(path) as cache:
+        cache.set_resolved(original)
     replacement = AliasedDependency("lodash", "example/widget", "npm", NpmSpec("8.1.0"))
     _save_parent(path, replacement)
     with DBPackageCache(path) as cache:
         assert next(iter(cache)).dependencies == frozenset([replacement])
+        assert cache.was_resolved(original)
+        assert not cache.was_resolved(replacement)
+        assert not cache.was_resolved(_dependency(aliased=False))
+
+
+def test_resolution_keeps_targets_separate_across_reopens(tmp_path: Path) -> None:
+    path = tmp_path / "cache.sqlite"
+    cases = (
+        (_dependency(aliased=True), "@babel/core", "first-leaf"),
+        (AliasedDependency("lodash", "example/widget", "npm", NpmSpec("8.1.0")), "@example/widget", "second-leaf"),
+        (AliasedDependency("lodash", "example/w_dget", "npm", NpmSpec("8.1.0")), "@example/w_dget", "third-leaf"),
+        (_dependency(aliased=False), "lodash", "plain-leaf"),
+    )
+    for cached in (False, True):
+        for dependency, target, leaf in cases:
+            parent = Package("parent", "1.0.0", "npm", [dependency])
+            with (
+                DBPackageCache(path) as cache,
+                patch("it_depends.resolution.resolvers", return_value=()),
+                patch.object(NPMResolver, "_tool_path", "npm"),
+                patch("it_depends.npm.run_command") as command,
+            ):
+                command.return_value.stdout = json.dumps(
+                    {"name": target, "version": "8.1.0", "dependencies": {leaf: "1.0.0"}}
+                )
+                assert cache.was_resolved(dependency) is cached
+                assert bool(list(cache.match(dependency))) is cached
+                result = resolve(parent, cache=cache, depth_limit=1, max_workers=1)
+                if cached:
+                    command.assert_not_called()
+                else:
+                    command.assert_called_once()
+                    assert command.call_args.args[0][3] == f"{target}@8.1.0"
+                child = next(result.package_versions("npm:lodash"))
+                assert {d.package for d in child.dependencies} == {leaf}
+                assert child.name == dependency.package
+                assert str(child.version) == "8.1.0"
+                assert child.to_obj()["version"] == "8.1.0"
+                assert child in cache
+                assert next(cache.match(child)).dependencies == child.dependencies
+                if leaf == "first-leaf":
+                    cache.set_updated(child, "extra")
+                assert cache.was_updated(child, "extra") == (leaf == "first-leaf")
+                assert cache.updated_by(child) == ({"extra"} if leaf == "first-leaf" else set())
+
+
+def test_non_npm_cache_keeps_case_insensitive_matches(tmp_path: Path) -> None:
+    dependency = Dependency("flask", "pip")
+    with DBPackageCache(tmp_path / "cache.sqlite") as cache:
+        package = Package("Flask", "1.0.0", "pip")
+        cache.add(package)
+        cache.set_resolved(dependency)
+        assert cache.was_resolved(dependency)
+        assert list(cache.match(dependency)) == [package]
+        assert list(cache.match(AliasedDependency("flask", "other", "pip"))) == [package]
+
+
+def test_alias_range_matches_only_its_cached_versions(tmp_path: Path) -> None:
+    dependency = AliasedDependency("lodash", "example/widget", "npm", NpmSpec("^8"))
+    with (
+        patch.object(NPMResolver, "_tool_path", "npm"),
+        patch("it_depends.npm.run_command") as command,
+    ):
+        command.return_value.stdout = json.dumps(
+            [{"name": "@example/widget", "version": v} for v in ("8.1.0", "8.2.0")]
+        )
+        packages = list(NPMResolver().resolve(dependency))
+    with DBPackageCache(tmp_path / "cache.sqlite") as cache:
+        cache.extend(packages)
+        assert {str(p.version) for p in cache.match(dependency)} == {"8.1.0", "8.2.0"}
+        assert not list(cache.match(_dependency(aliased=True)))
+        assert not list(cache.match(_dependency(aliased=False)))
+    with DBPackageCache(tmp_path / "cache.sqlite") as cache:
+        record = cache.session.query(DBPackage).order_by(DBPackage.version_str).first()
+        assert str(record.version) == "8.1.0"
+        record.version = "8.3.0"
+        cache.session.commit()
+    with DBPackageCache(tmp_path / "cache.sqlite") as cache:
+        assert {str(p.version) for p in cache.match(dependency)} == {"8.2.0", "8.3.0"}
+        for package in cache.match(dependency):
+            restored = package.to_dependency()
+            assert isinstance(restored, AliasedDependency)
+            assert restored.alias_name == dependency.alias_name
 
 
 @pytest.mark.parametrize("aliased", [False, True])

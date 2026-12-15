@@ -206,42 +206,28 @@ class NPMResolver(DependencyResolver):
             )
             raise ValueError(msg) from e
 
-        # Only 1 version
-        if isinstance(result, dict):
-            deps = result.get("dependencies", {})
-            yield Package(
+        if not isinstance(result, (dict, list)):
+            return
+        alias_name = dependency.alias_name if isinstance(dependency, AliasedDependency) else None
+        for entry in [result] if isinstance(result, dict) else result:
+            if isinstance(result, list) and entry["name"] != (dependency_name if alias_name else dependency.package):
+                msg = "Problem with NPM view output"
+                raise AssertionError(msg)
+            package = Package(
                 name=dependency.package,
-                version=Version.coerce(result["version"]),
+                version=Version.coerce(entry["version"]),
                 source=self,
                 dependencies=(
                     dep
                     for dep in (
                         generate_dependency_from_information(dep_name, dep_version, self)
-                        for dep_name, dep_version in deps.items()
+                        for dep_name, dep_version in entry.get("dependencies", {}).items()
                     )
                     if dep is not None
                 ),
             )
-        elif isinstance(result, list):
-            # This means that there are multiple dependencies that match the version
-            for package in result:
-                if package["name"] != dependency.package:
-                    msg = "Problem with NPM view output"
-                    raise AssertionError(msg)
-                dependencies = package.get("dependencies", {})
-                yield Package(
-                    name=dependency.package,
-                    version=Version.coerce(package["version"]),
-                    source=self,
-                    dependencies=(
-                        dep
-                        for dep in (
-                            generate_dependency_from_information(dep_name, dep_version, self)
-                            for dep_name, dep_version in dependencies.items()
-                        )
-                        if dep is not None
-                    ),
-                )
+            package.alias_name = alias_name
+            yield package
 
     @classmethod
     def parse_spec(cls, spec: str) -> SemanticVersion:

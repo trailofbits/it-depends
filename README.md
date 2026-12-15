@@ -93,6 +93,10 @@ it-depends npm:lodash --check-maintenance --stale-threshold 180
 ### Dependency cache compatibility
 
 The SQLite cache preserves npm alias targets separately from their logical dependency names.
+Resolution and package lookups distinguish aliases even when the logical name and
+version match. If you tested a development build that stored alias declarations but
+cached results under the logical name alone, use a fresh `--database` path. Those
+results cannot be distinguished from ordinary packages of the same name.
 Older caches that contain npm records cannot recover those targets and are left unchanged.
 Use `--clear-cache` with the original command to rebuild the selected cache, or choose a new
 `--database` path to keep the old file. Legacy caches containing only other ecosystems are
