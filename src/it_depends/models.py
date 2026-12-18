@@ -265,6 +265,7 @@ class Package:
         if isinstance(version, str):
             version = Version(version)
         self.name: str = name
+        self.alias_name: str | None = None
         self.version: Version = version
         self.dependencies: frozenset[Dependency] = frozenset(dependencies)
         if not isinstance(source, str):
@@ -358,11 +359,10 @@ class Package:
 
     def to_dependency(self) -> Dependency:
         """Convert package to a dependency."""
-        return Dependency(
-            package=self.name,
-            semantic_version=self.resolver.parse_spec(f"={self.version}"),
-            source=self.source,
-        )
+        spec = self.resolver.parse_spec(f"={self.version}")
+        if self.alias_name is not None:
+            return AliasedDependency(self.name, self.alias_name, self.source, spec)
+        return Dependency(self.name, self.source, spec)
 
     def to_obj(self) -> dict[str, Any]:
         """Convert package to dictionary representation."""
