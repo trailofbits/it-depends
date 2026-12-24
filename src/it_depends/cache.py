@@ -258,11 +258,17 @@ class PackageCache(ABC):
 class InMemoryPackageCache(PackageCache):
     """In-memory implementation of package cache."""
 
-    def __init__(self, _cache: dict[str, dict[str, dict[Version, Package]]] | None = None) -> None:
-        """Initialize in-memory package cache."""
+    def __init__(self, _cache: dict[str, dict[str, dict[tuple[Version, str | None], Package]]] | None = None) -> None:
+        """Initialize in-memory package cache.
+
+        The innermost key pairs the version with the package's npm alias target so that
+        two packages sharing a local name and version but resolving to different registry
+        targets (e.g. ``"dep": "npm:a@1.0.0"`` and ``"dep": "npm:b@1.0.0"``) stay distinct.
+        For every non-npm package the alias is ``None`` and the key is effectively the version.
+        """
         super().__init__()
         if _cache is None:
-            self._cache: dict[str, dict[str, dict[Version, Package]]] = {}
+            self._cache: dict[str, dict[str, dict[tuple[Version, str | None], Package]]] = {}
         else:
             self._cache = _cache
         self._resolved: dict[str, set[Dependency]] = defaultdict(set)  # source:package -> dep
@@ -292,7 +298,7 @@ class InMemoryPackageCache(PackageCache):
         name_dict = source_dict.get(pkg.name)
         if name_dict is None:
             return False
-        return pkg.version in name_dict
+        return (pkg.version, pkg.alias_name) in name_dict
 
     def updated_by(self, package: Package) -> frozenset[str]:
         """Get the set of resolvers that updated this package."""
@@ -345,16 +351,17 @@ class InMemoryPackageCache(PackageCache):
             msg = "Expected Dependency object"
             raise TypeError(msg)
         source_dict = self._cache.get(to_match.source, {})
-        for version, package in source_dict.get(to_match.package, {}).items():
+        for (version, _alias_name), package in source_dict.get(to_match.package, {}).items():
             if to_match.semantic_version is not None and version in to_match.semantic_version:
                 yield package
 
     def add(self, package: Package) -> None:
         """Add a package to the cache."""
-        original_package = self._cache.setdefault(package.source, {}).setdefault(package.name, {}).get(package.version)
+        key = (package.version, package.alias_name)
+        original_package = self._cache.setdefault(package.source, {}).setdefault(package.name, {}).get(key)
         if original_package is not None:
             package = original_package.update_dependencies(package.dependencies)
-        self._cache[package.source][package.name][package.version] = package
+        self._cache[package.source][package.name][key] = package
 
     def __str__(self) -> str:
         """Return string representation of the cache."""
