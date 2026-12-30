@@ -10,6 +10,8 @@ from it_depends.go import (
     GoVersion,
     MetaImport,
 )
+from it_depends.graph import DependencyGraph
+from it_depends.models import Package
 from it_depends.vcs import VCSResolutionError
 
 
@@ -38,8 +40,61 @@ class TestGoVersion(TestCase):
     def test_hash_matches_for_equal_versions(self) -> None:
         assert hash(GoVersion("v1.2.3")) == hash(GoVersion("v1.2.3"))
 
-    def test_ordering_is_by_version_string(self) -> None:
-        assert GoVersion("v1.2.3") < GoVersion("v1.2.4")
+    def test_ordering_follows_go_module_precedence(self) -> None:
+        ascending = [
+            GoVersion(version)
+            for version in (
+                "not-a-version",
+                "v0.0.0-20190101000000-abcdefabcdef",
+                "v0.0.0-20200101000000-012345abcdef",
+                "v1.0.0-alpha",
+                "v1.0.0-alpha.1",
+                "v1.0.0-alpha.beta",
+                "v1.0.0-rc.2",
+                "v1.0.0-rc.10",
+                "v1.0.0",
+                "v1.2.3",
+                "v1.2.4-0.20200101000000-012345abcdef",
+                "v1.2.4",
+                "v1.9.0",
+                "v1.10.0",
+                "v2.0.0+incompatible",
+                "v10.0.0",
+            )
+        ]
+        for i, lower in enumerate(ascending):
+            for higher in ascending[i + 1 :]:
+                assert lower < higher
+                assert higher > lower
+                assert higher >= lower
+                assert max(lower, higher) is higher
+                assert max(higher, lower) is higher
+
+    def test_ordering_accepts_shortened_versions(self) -> None:
+        assert GoVersion("v1") < GoVersion("v1.0.1")
+        assert GoVersion("v1.9") < GoVersion("v1.10")
+
+    def test_ordering_is_total_when_only_build_metadata_differs(self) -> None:
+        plain, incompatible = GoVersion("v2.0.0"), GoVersion("v2.0.0+incompatible")
+        assert plain != incompatible
+        assert (plain < incompatible) is not (incompatible < plain)
+
+    def test_ordering_against_a_non_go_version_is_an_error(self) -> None:
+        with pytest.raises(TypeError):
+            GoVersion("v1.2.3") < "v1.2.4"  # noqa: B015
+
+
+@pytest.mark.parametrize(
+    ("older", "newer"),
+    [("v1.9.0", "v1.10.0"), ("v1.0.0-rc.1", "v1.0.0")],
+)
+def test_newest_go_version_represents_a_module(older: str, newer: str) -> None:
+    packages = [Package("example.com/mod", GoVersion(version), "go") for version in (older, newer)]
+    for ordered in (packages, packages[::-1]):
+        graph = DependencyGraph()
+        for package in ordered:
+            graph.add_node(package)
+        assert [str(package.version) for package in graph.collapse_versions()] == [newer]
 
 
 class TestGoSpec(TestCase):
