@@ -142,7 +142,7 @@ class DBDependency(Base, Dependency):
     @semantic_version.setter  # type: ignore[no-redef]
     def semantic_version(self, new_version: SemanticVersion | str) -> None:
         """Set the semantic version of the dependency."""
-        self.semantic_version_string = str(new_version)
+        self.semantic_version_string = str(new_version)  # type: ignore[assignment]  # SQLAlchemy descriptor
 
 
 class DependencyMapping:

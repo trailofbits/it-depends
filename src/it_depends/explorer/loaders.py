@@ -128,10 +128,15 @@ def _native_matches(
         ambiguous: set[str] = set()
         if source == "npm":
             matches, ambiguous = _npm_matches(constraint, packages)
+        elif source == "cargo":
+            specification = CargoSpec(constraint)
+            matches = {text for text in packages if Version(text) in specification}
+        elif source == "go":
+            specification = GoSpec(constraint)
+            matches = {text for text in packages if GoVersion(text) in specification}
         else:
-            specification = {"cargo": CargoSpec, "go": GoSpec}.get(source, SimpleSpec)(constraint)
-            version_parser = GoVersion if source == "go" else Version
-            matches = {text for text in packages if version_parser(text) in specification}
+            specification = SimpleSpec(constraint)
+            matches = {text for text in packages if Version(text) in specification}
     except ValueError as error:
         return (), f"Cannot match saved constraint {constraint!r}: {error}"
     targets = tuple(json.dumps([group, text]) for text in packages if text in matches)
