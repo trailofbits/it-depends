@@ -56,8 +56,9 @@ class PlainReporter:
     """Write conventional diagnostics and task boundaries to stderr."""
 
     def __init__(self, level: str = "info", *, stream: IO[str] | None = None) -> None:
-        if sys.version_info >= (3, 11):
-            numeric_level = logging.getLevelNamesMapping().get(level.upper())
+        level_names = getattr(logging, "getLevelNamesMapping", None)
+        if level_names is not None:
+            numeric_level = level_names().get(level.upper())
         else:
             # Python 3.10 has no getLevelNamesMapping() for registered level names.
             numeric_level = logging.getLevelName(level.upper())  # ty: ignore[deprecated]

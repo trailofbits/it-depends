@@ -63,12 +63,17 @@ $(VENV)/pyvenv.cfg: pyproject.toml
 sync:
 	uv sync --locked $(foreach extra,$(INSTALL_EXTRA),--extra $(extra))
 
-.PHONY: lint
-lint: $(VENV)/pyvenv.cfg
-	uv run ruff format --check && \
-		uv run ruff check && \
-		uv run ty check src test && \
-		uv run interrogate -c pyproject.toml .
+.PHONY: lint lint-style typecheck
+lint: lint-style typecheck
+
+lint-style: $(VENV)/pyvenv.cfg
+	uv run ruff format --check
+	uv run ruff check
+	uv run interrogate -c pyproject.toml .
+
+# Without an explicit target, ty infers the minimum from requires-python.
+typecheck: $(VENV)/pyvenv.cfg
+	uv run ty check $(if $(TY_PYTHON_VERSION),--python-version $(TY_PYTHON_VERSION)) src test
 
 .PHONY: format
 format:
