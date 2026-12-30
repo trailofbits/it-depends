@@ -8,17 +8,10 @@ import re
 import shutil
 import subprocess
 import sys
-from sys import version_info
+from typing import TYPE_CHECKING, Self
 
 from it_depends._commands import CommandCapture, run_command
 from it_depends.reporting import Severity, diagnostic
-
-if version_info < (3, 11):
-    from typing_extensions import Self
-else:
-    from typing import Self
-
-from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Iterable

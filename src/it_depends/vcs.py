@@ -13,9 +13,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from re import Pattern
-from typing import TYPE_CHECKING, ClassVar
-
-from typing_extensions import Self
+from typing import TYPE_CHECKING, ClassVar, Self
 
 from it_depends._commands import run_command
 from it_depends.reporting import Severity

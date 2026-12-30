@@ -7,7 +7,7 @@ import shlex
 import sys
 import traceback
 from contextlib import ExitStack, contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from importlib import import_module, util
 from threading import RLock
 from typing import TYPE_CHECKING
@@ -56,12 +56,7 @@ class PlainReporter:
     """Write conventional diagnostics and task boundaries to stderr."""
 
     def __init__(self, level: str = "info", *, stream: IO[str] | None = None) -> None:
-        level_names = getattr(logging, "getLevelNamesMapping", None)
-        if level_names is not None:
-            numeric_level = level_names().get(level.upper())
-        else:
-            # Python 3.10 has no getLevelNamesMapping() for registered level names.
-            numeric_level = logging.getLevelName(level.upper())  # ty: ignore[deprecated]
+        numeric_level = logging.getLevelNamesMapping().get(level.upper())
         try:
             self.level = Severity(logging.DEBUG if numeric_level == logging.NOTSET else numeric_level)
         except ValueError as error:
@@ -117,7 +112,7 @@ class PlainReporter:
     def _diagnostic(self, event: Diagnostic) -> None:
         if event.severity < self.level:
             return
-        timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        timestamp = datetime.now(UTC).isoformat(timespec="seconds")
         prefix = f"{timestamp} {event.severity.name} {plain_text(event.source)}: "
         lines = plain_text(event.message).splitlines() or [""]
         if event.detail and self.level == Severity.DEBUG:

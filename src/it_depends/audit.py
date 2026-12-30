@@ -94,7 +94,7 @@ def vulnerabilities(repo: PackageRepository, nworkers: int | None = None) -> Pac
                 try:
                     t.advance(1)
                     pkg, vulns = future.result()
-                except Exception:  # noqa: BLE001, PERF203 - Report each failed lookup and continue.
+                except Exception:  # noqa: BLE001 - Report each failed lookup and continue.
                     diagnostic(
                         Severity.ERROR,
                         __name__,

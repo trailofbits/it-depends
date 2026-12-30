@@ -5,13 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections import defaultdict
 from dataclasses import asdict
-from sys import version_info
-from typing import TYPE_CHECKING, Any
-
-if version_info < (3, 11):
-    from typing_extensions import Self
-else:
-    from typing import Self
+from typing import TYPE_CHECKING, Any, Self
 
 from graphviz import Digraph
 

@@ -12,7 +12,7 @@ from it_depends.reporting import Severity, diagnostic
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from subprocess import DEVNULL, CalledProcessError
@@ -481,7 +481,7 @@ class GoResolver(DependencyResolver):
         with (repo.path / "go.mod").open() as f:
             module = GoModule.parse_mod(f.read())
         git_hash = git_commit(str(repo.path))
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+        timestamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
         version = f"v0.0.0-{timestamp}-"
         version = f"{version}????" if git_hash is None else f"{version}{git_hash}"
         return SourcePackage(

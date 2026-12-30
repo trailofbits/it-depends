@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path  # noqa: TC003
 from typing import TYPE_CHECKING, Any
 
@@ -40,7 +40,7 @@ class _WithoutTrust(PydanticBaseSettingsSource):
         return values
 
 
-class OutputFormat(str, Enum):
+class OutputFormat(StrEnum):
     """Output formats for it-depends."""
 
     json = "json"
