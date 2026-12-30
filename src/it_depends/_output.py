@@ -59,7 +59,8 @@ class PlainReporter:
         if sys.version_info >= (3, 11):
             numeric_level = logging.getLevelNamesMapping().get(level.upper())
         else:
-            numeric_level = logging.getLevelName(level.upper())
+            # Python 3.10 has no getLevelNamesMapping() for registered level names.
+            numeric_level = logging.getLevelName(level.upper())  # ty: ignore[deprecated]
         try:
             self.level = Severity(logging.DEBUG if numeric_level == logging.NOTSET else numeric_level)
         except ValueError as error:
