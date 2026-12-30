@@ -71,6 +71,9 @@ Source = "https://github.com/trailofbits/it-depends"
 # malicious or compromised upload has time to be caught and yanked before we resolve it.
 exclude-newer = "1 week"
 
+[tool.uv.build-backend]
+source-include = ["test/*.py", "test/repos/*.expected.json"]
+
 [tool.pytest.ini_options]
 norecursedirs = ["test/repos", ".hypothesis"]
 # These tests are synchronous; the unused AnyIO plugin imports a deprecated pytest API.
