@@ -43,6 +43,8 @@ test = [
     "pytest-rerunfailures",
     "pretend",
     "coverage[toml]",
+    # ty checks the Python 3.10 fallback even when lint runs on a newer interpreter.
+    "tomli",
     "hypothesis==6.168.5",
 ]
 lint = [
@@ -88,8 +90,6 @@ filterwarnings = [
 omit = ["src/it_depends/_cli.py", "src/it_depends/config.py"]
 
 [tool.ty.environment]
-# Match the distribution checks and the lint job.
-python-version = "3.13"
 extra-paths = ["test"]
 
 [tool.ty.analysis]

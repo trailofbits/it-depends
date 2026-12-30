@@ -779,6 +779,7 @@ dev = [
     { name = "pytest-rerunfailures" },
     { name = "pytest-timeout" },
     { name = "ruff" },
+    { name = "tomli" },
     { name = "twine" },
     { name = "ty" },
     { name = "types-html5lib" },
@@ -804,6 +805,7 @@ test = [
     { name = "pytest-cov" },
     { name = "pytest-rerunfailures" },
     { name = "pytest-timeout" },
+    { name = "tomli" },
 ]
 
 [package.metadata]
@@ -835,6 +837,7 @@ requires-dist = [
     { name = "semantic-version", specifier = ">=2.10.0" },
     { name = "sqlalchemy", specifier = ">=2.0.43" },
     { name = "textual", specifier = "==8.2.8" },
+    { name = "tomli", marker = "extra == 'test'" },
     { name = "twine", marker = "extra == 'dev'" },
     { name = "ty", marker = "extra == 'lint'", specifier = "==1.3.0" },
     { name = "types-html5lib", marker = "extra == 'lint'" },
