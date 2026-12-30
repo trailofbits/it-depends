@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=61"]
-build-backend = "setuptools.build_meta"
+requires = ["uv_build>=0.14,<0.15"]
+build-backend = "uv_build"
 
 [project]
 name = "it-depends"
-dynamic = ["version"]
+version = "0.2.1"
 description = "A software dependency analyzer"
 readme = "README.md"
 license-files = ["LICENSE", "COPYING"]
@@ -33,9 +33,6 @@ dependencies = [
     "textual==8.2.8",
 ]
 requires-python = ">=3.10"
-
-[tool.setuptools.dynamic]
-version = { attr = "it_depends.__version__" }
 
 [project.optional-dependencies]
 doc = ["pdoc"]

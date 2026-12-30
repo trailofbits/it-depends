@@ -38,6 +38,19 @@ jobs:
       - name: test
         run: make test INSTALL_EXTRA=test
 
+      - name: Test the wheel and source distribution
+        if: matrix.python == '3.13'
+        run: |
+          uv build --force-pep517
+          for archive in dist/*.whl dist/*.tar.gz; do
+            export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/${archive##*/}-venv"
+            uv sync --python 3.13 --locked --no-install-project
+            uv pip install --python "$UV_PROJECT_ENVIRONMENT/bin/python" --no-deps "$archive"
+            uv pip check --python "$UV_PROJECT_ENVIRONMENT/bin/python"
+            "$UV_PROJECT_ENVIRONMENT/bin/python" -I test/check_distribution.py "$archive"
+            "$UV_PROJECT_ENVIRONMENT/bin/it-depends" --help
+          done
+
   minimum-johnnydep:
     runs-on: ubuntu-latest
     steps:
