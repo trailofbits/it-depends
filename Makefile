@@ -22,9 +22,11 @@ BUMP_ARGS :=
 # Optionally overridden by the user in the `test` target.
 TESTS :=
 
-# Optionally overridden by the user/CI, to limit the installation to a specific
-# subset of development dependencies.
+# Space-separated extras, e.g. make sync INSTALL_EXTRA="lint test".
 INSTALL_EXTRA := dev
+comma := ,
+space := $(subst ,, )
+EDITABLE_EXTRAS := $(subst $(space),$(comma),$(strip $(INSTALL_EXTRA)))
 
 # If the user selects a specific test pattern to run, set `pytest` to fail fast
 # and only run tests that match the pattern.
@@ -50,7 +52,7 @@ run: $(VENV)/pyvenv.cfg
 
 $(VENV)/pyvenv.cfg: pyproject.toml
 	uv venv $(VENV)
-	uv pip install -e '.[$(INSTALL_EXTRA)]'
+	uv pip install -e '.[$(EDITABLE_EXTRAS)]'
 
 # Deterministic install: reproduce the exact dependency versions pinned in
 # uv.lock instead of re-resolving from pyproject.toml (as `dev` does). Use this
@@ -59,7 +61,7 @@ $(VENV)/pyvenv.cfg: pyproject.toml
 # silently updating the lockfile.
 .PHONY: sync
 sync:
-	uv sync --locked --extra $(INSTALL_EXTRA)
+	uv sync --locked $(foreach extra,$(INSTALL_EXTRA),--extra $(extra))
 
 .PHONY: lint
 lint: $(VENV)/pyvenv.cfg
