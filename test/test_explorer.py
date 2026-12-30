@@ -50,12 +50,17 @@ def test_search_navigation_details_and_responsive_layout(saved_file: Path, width
             assert "CVE-example" in str(app.query_one("#details", Static).content)
             await pilot.press("right", "down", "down", "enter")
             await pilot.pause()
-            selection = tree.cursor_node.data
+            cursor = tree.cursor_node
+            assert cursor is not None
+            selection = cursor.data
+            assert selection is not None
             assert selection.kind == "component"
             assert graph.nodes[selection.key].name == "root"
             assert app.query_one("#search", Input).value == ""
             await pilot.press("tab")
-            assert app.focused.id == "details-pane"
+            focused = app.focused
+            assert focused is not None
+            assert focused.id == "details-pane"
             details = app.query_one("#details-pane")
             narrow = 80
             if width < narrow:
