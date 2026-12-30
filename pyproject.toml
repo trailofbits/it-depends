@@ -1,10 +1,10 @@
 [build-system]
-requires = ["setuptools>=61"]
-build-backend = "setuptools.build_meta"
+requires = ["uv_build>=0.14,<0.15"]
+build-backend = "uv_build"
 
 [project]
 name = "it-depends"
-dynamic = ["version"]
+version = "0.2.1"
 description = "A software dependency analyzer"
 readme = "README.md"
 license-files = ["LICENSE", "COPYING"]
@@ -33,9 +33,6 @@ dependencies = [
     "textual==8.2.8",
 ]
 requires-python = ">=3.10"
-
-[tool.setuptools.dynamic]
-version = { attr = "it_depends.__version__" }
 
 [project.optional-dependencies]
 doc = ["pdoc"]
@@ -73,6 +70,9 @@ Source = "https://github.com/trailofbits/it-depends"
 # Supply-chain hardening: ignore package releases younger than one week so that a
 # malicious or compromised upload has time to be caught and yanked before we resolve it.
 exclude-newer = "1 week"
+
+[tool.uv.build-backend]
+source-include = ["test/*.py", "test/repos/*.expected.json"]
 
 [tool.pytest.ini_options]
 norecursedirs = ["test/repos", ".hypothesis"]
