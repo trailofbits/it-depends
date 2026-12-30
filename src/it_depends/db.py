@@ -36,8 +36,10 @@ from .dependencies import (
 if TYPE_CHECKING:
     from sqlalchemy import ColumnElement
     from sqlalchemy.engine import Engine
+    from sqlalchemy.orm import InstrumentedAttribute
 
     from .dependencies import DependencyResolver
+    from .go import GoVersion
 from .it_depends import APP_DIRS
 
 DEFAULT_DB_PATH = Path(APP_DIRS.user_cache_dir) / "dependencies.sqlite"
@@ -47,7 +49,9 @@ class Base(DeclarativeBase):
     """Base class for all database models."""
 
 
-def _match_name(column: Column[str], name: str, source: str | None) -> ColumnElement[bool]:
+def _match_name(
+    column: ColumnElement[str] | InstrumentedAttribute[str], name: str, source: str | None
+) -> ColumnElement[bool]:
     """Match npm identifiers literally while retaining existing matching for other sources."""
     return column == name if source == "npm" else column.like(name)
 
@@ -66,7 +70,7 @@ class Resolution(Base):
     __tablename__ = "resolutions"
 
     id = Column(Integer, primary_key=True)
-    package = Column(String, nullable=False)
+    package: Mapped[str] = mapped_column(String, nullable=False)
     version = Column(String, nullable=True)
     source = Column(String, nullable=True)
 
@@ -79,7 +83,7 @@ class Updated(Base):
     __tablename__ = "updated"
 
     id = Column(Integer, primary_key=True)
-    package = Column(String, nullable=False)
+    package: Mapped[str] = mapped_column(String, nullable=False)
     version = Column(String, nullable=True)
     source = Column(String, nullable=True)
     resolver = Column(String, nullable=True)
@@ -95,9 +99,9 @@ class DBDependency(Base, Dependency):
     id = Column(Integer, primary_key=True)
     from_package_id = Column(Integer, ForeignKey("packages.id"))
     from_package = relationship("DBPackage", back_populates="raw_dependencies")
-    source = Column(String, nullable=False)  # type: ignore[assignment]
-    package = Column(String, nullable=False)  # type: ignore[assignment]
-    semantic_version_string = Column("semantic_version", String, nullable=True)
+    source: Mapped[str] = mapped_column(String, nullable=False)
+    package: Mapped[str] = mapped_column(String, nullable=False)
+    semantic_version_string: Mapped[str | None] = mapped_column("semantic_version", String, nullable=True)
     alias_name: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
@@ -113,23 +117,23 @@ class DBDependency(Base, Dependency):
         """Initialize a database dependency from a package and dependency."""
         # We intentionally skip calling super().__init__()
         self.from_package_id = package.id
-        self.source = dep.source  # type: ignore[assignment]
-        self.package = dep.package  # type: ignore[assignment]
-        self.semantic_version_string = str(dep.semantic_version)  # type: ignore[assignment]
+        self.source = dep.source
+        self.package = dep.package
+        self.semantic_version_string = str(dep.semantic_version)
         self.alias_name = dep.alias_name if isinstance(dep, AliasedDependency) else None
 
     def to_dependency(self) -> Dependency:
         """Restore the dependency without losing its registry alias target."""
         if self.alias_name is not None:
             return AliasedDependency(
-                package=self.package,  # type: ignore[arg-type]
+                package=self.package,
                 alias_name=self.alias_name,
-                source=self.source,  # type: ignore[arg-type]
+                source=self.source,
                 semantic_version=self.semantic_version,
             )
         return Dependency(
-            package=self.package,  # type: ignore[arg-type]
-            source=self.source,  # type: ignore[arg-type]
+            package=self.package,
+            source=self.source,
             semantic_version=self.semantic_version,
         )
 
@@ -137,12 +141,15 @@ class DBDependency(Base, Dependency):
     def semantic_version(self) -> SemanticVersion:
         """Get the semantic version of the dependency."""
         resolver = resolver_by_name(self.source)
+        if self.semantic_version_string is None:
+            msg = f"Missing version constraint for {self.source}:{self.package}"
+            raise ValueError(msg)
         return resolver.parse_spec(self.semantic_version_string)
 
-    @semantic_version.setter  # type: ignore[no-redef]
-    def semantic_version(self, new_version: SemanticVersion | str) -> None:
+    @semantic_version.setter
+    def semantic_version(self, value: SemanticVersion | str) -> None:
         """Set the semantic version of the dependency."""
-        self.semantic_version_string = str(new_version)  # type: ignore[assignment]  # SQLAlchemy descriptor
+        self.semantic_version_string = str(value)
 
 
 class DependencyMapping:
@@ -204,9 +211,9 @@ class DBPackage(Base, Package):
     __tablename__ = "packages"
 
     id = Column(Integer, primary_key=True)
-    name = Column(String, nullable=False)  # type: ignore[assignment]
+    name: Mapped[str] = mapped_column(String, nullable=False)
     version_str: Mapped[str] = mapped_column("version", String, nullable=False)
-    source = Column("source", String, nullable=False)  # type: ignore[assignment]
+    source: Mapped[str] = mapped_column(String, nullable=False)
 
     __table_args__ = (UniqueConstraint("name", "version", "source", name="package_unique_constraint"),)
 
@@ -219,10 +226,10 @@ class DBPackage(Base, Package):
     def __init__(self, package: Package) -> None:
         """Initialize a database package from a package."""
         # We intentionally skip calling super().__init__()
-        self.name = package.name  # type: ignore[assignment]
+        self.name = package.name
         self.alias_name = package.alias_name if package.source == "npm" else None
         self.version_str = _cache_version(package)
-        self.source = package.source  # type: ignore[assignment]
+        self.source = package.source
 
     @property
     def resolver(self) -> DependencyResolver:
@@ -245,8 +252,8 @@ class DBPackage(Base, Package):
     def to_package(self) -> Package:
         """Convert to a Package object."""
         package = Package(
-            source=self.source,  # type: ignore[arg-type]
-            name=self.name,  # type: ignore[arg-type]
+            source=self.source,
+            name=self.name,
             version=self.version,
             dependencies=(dep.to_dependency() for dep in self.raw_dependencies),
         )
@@ -261,18 +268,19 @@ class DBPackage(Base, Package):
             self.alias_name = self.version_str.removeprefix("npm:@").rsplit("@", 1)[0]
 
     @property
-    def version(self) -> Version:
+    def version(self) -> Version | GoVersion:
         """Get the version of the package."""
         version = self.version_str.rsplit("@", 1)[1] if self.alias_name is not None else self.version_str
         return self.resolver.parse_version(version)
 
     @version.setter
-    def version(self, new_version: Version | str) -> None:
+    def version(self, new_version: Version | GoVersion | str) -> None:
         """Set the version of the package."""
         self.version_str = f"npm:@{self.alias_name}@{new_version}" if self.alias_name is not None else str(new_version)
 
+    # ORM rows expose keyed lookups. to_package() restores the public frozenset.
     @property
-    def dependencies(self) -> DependencyMapping:  # type: ignore[override]
+    def dependencies(self) -> DependencyMapping:  # ty: ignore[incompatible-property-override]
         """Get the dependencies of the package."""
         return DependencyMapping(self)
 
@@ -296,7 +304,7 @@ class SourceFilteredPackageCache(PackageCache):
 
     def __len__(self) -> int:
         """Return the number of packages in the cache."""
-        return self.parent.session.query(DBPackage).filter(DBPackage.source.like(self.source)).count()  # type: ignore[no-any-return]
+        return self.parent.session.query(DBPackage).filter(DBPackage.source.like(self.source)).count()
 
     def __iter__(self) -> Iterator[Package]:
         """Return iterator over packages in the cache."""
@@ -317,13 +325,13 @@ class SourceFilteredPackageCache(PackageCache):
         """Get a package cache filtered by source."""
         return SourceFilteredPackageCache(source, self.parent)
 
-    def package_versions(self, package_name: str) -> Iterator[Package]:
+    def package_versions(self, package_full_name: str) -> Iterator[Package]:
         """Get all versions of a package by name."""
         yield from [
             p.to_package()
             for p in self.parent.session.query(DBPackage)
             .filter(
-                DBPackage.name.like(package_name),
+                DBPackage.name.like(package_full_name),
                 DBPackage.source.like(self.source),
             )
             .all()
@@ -473,7 +481,7 @@ class DBPackageCache(PackageCache):
 
     def __len__(self) -> int:
         """Return the number of packages in the cache."""
-        return self.session.query(DBPackage).count()  # type: ignore[no-any-return]
+        return self.session.query(DBPackage).count()
 
     def __iter__(self) -> Iterator[Package]:
         """Return iterator over packages in the cache."""

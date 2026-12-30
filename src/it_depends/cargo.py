@@ -6,7 +6,7 @@ import json
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from it_depends._commands import run_command
 from it_depends.reporting import Severity, diagnostic
@@ -14,7 +14,7 @@ from it_depends.reporting import Severity, diagnostic
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-from semantic_version.base import Always, BaseSpec
+from semantic_version.base import Always, BaseSpec, Clause
 
 from it_depends._exec import resolve_executable
 from it_depends.dependencies import (
@@ -41,7 +41,7 @@ class CargoSpec(SimpleSpec):
         """Parser for Cargo version specifications."""
 
         @classmethod
-        def parse(cls, expression: str) -> CargoSpec:
+        def parse(cls, expression: str) -> Clause:
             """Parse a Cargo version specification."""
             # The only difference here is that cargo clauses can have whitespace, so we need to strip each block:
             blocks = [b.strip() for b in expression.split(",")]
@@ -52,7 +52,7 @@ class CargoSpec(SimpleSpec):
                     raise ValueError(msg)
                 clause &= cls.parse_block(block)
 
-            return clause  # type: ignore[no-any-return]
+            return clause
 
     def __str__(self) -> str:
         """Return string representation of the spec."""
@@ -129,9 +129,10 @@ def get_dependencies(
             if dep["optional"]:
                 continue
             if dep["name"] in dependencies:
-                dependencies[dep["name"]].semantic_version = dependencies[
-                    dep["name"]
-                ].semantic_version | CargoResolver.parse_spec(dep["req"])
+                dependency = dependencies[dep["name"]]
+                dependency.semantic_version = cast("CargoSpec", dependency.semantic_version) | CargoResolver.parse_spec(
+                    dep["req"]
+                )
             else:
                 dependencies[dep["name"]] = Dependency(
                     package=dep["name"],

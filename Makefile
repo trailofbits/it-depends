@@ -65,7 +65,7 @@ sync:
 lint: $(VENV)/pyvenv.cfg
 	uv run ruff format --check && \
 		uv run ruff check && \
-		uv run mypy && \
+		uv run ty check src test && \
 		uv run interrogate -c pyproject.toml .
 
 .PHONY: format

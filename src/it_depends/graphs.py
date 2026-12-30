@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Generic, TypeVar
+from typing import TYPE_CHECKING, Generic, TypeVar, cast
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
@@ -11,6 +11,7 @@ import networkx as nx
 
 T = TypeVar("T")
 R = TypeVar("R")
+OtherRoot = TypeVar("OtherRoot")
 
 
 class RootedDiGraph(nx.DiGraph, Generic[T, R]):
@@ -22,7 +23,7 @@ class RootedDiGraph(nx.DiGraph, Generic[T, R]):
         """Initialize the rooted directed graph."""
         super().__init__(*args, **kwargs)
         self.roots: set[R] = set()
-        self._all_pairs_shortest_paths: dict[T, dict[T, int]] | None = None
+        self._all_pairs_shortest_paths: dict[T | R, dict[T, int]] | None = None
         self._shortest_path_from_root: dict[T, int] | None = None
 
     def __init_subclass__(cls, **kwargs: object) -> None:
@@ -91,23 +92,23 @@ class RootedDiGraph(nx.DiGraph, Generic[T, R]):
             edges.append((u, v, *r))
         super().add_edges_from(edges, **attr)
 
-    def remove_node(self, node_for_removing: T) -> None:
+    def remove_node(self, n: T) -> None:
         """Remove a node from the graph."""
-        self._handle_removed_node(node_for_removing)
-        super().remove_node(node_for_removing)
+        self._handle_removed_node(n)
+        super().remove_node(n)
 
-    def remove_nodes_from(self, nodes_for_removing: Iterable[T]) -> None:
+    def remove_nodes_from(self, nodes: Iterable[T]) -> None:
         """Remove multiple nodes from the graph."""
-        nodes = []
-        for node in nodes_for_removing:
+        removed = list(nodes)
+        for node in removed:
             self._handle_removed_node(node)
-            nodes.append(node)
-        super().remove_nodes_from(nodes)
+        super().remove_nodes_from(removed)
 
     def find_roots(self) -> RootedDiGraph[T, T]:
         """Find root nodes in the graph."""
-        graph: RootedDiGraph[T, T] = RootedDiGraph()
-        graph.root_type = self.root_type  # type: ignore[assignment]
+        graph = cast("RootedDiGraph[T, T]", RootedDiGraph())
+        # Roots are always nodes, but R cannot be bounded by another type variable.
+        graph.root_type = cast("type[T]", self.root_type)
         graph.add_nodes_from(self.nodes)
         graph.add_edges_from(self.edges)
         graph.roots = {n for n, d in self.in_degree() if d == 0}
@@ -117,13 +118,13 @@ class RootedDiGraph(nx.DiGraph, Generic[T, R]):
         """Iterate over nodes in the graph."""
         yield from super().__iter__()
 
-    def distance_to(self, graph: RootedDiGraph[T, R], *, normalize: bool = False) -> float:
+    def distance_to(self, graph: RootedDiGraph[T, OtherRoot], *, normalize: bool = False) -> float:
         """Calculate distance to another graph."""
         return compare_rooted_graphs(self, graph, normalize=normalize)
 
 
 def compare_rooted_graphs(
-    graph1: RootedDiGraph[T, R], graph2: RootedDiGraph[T, R], *, normalize: bool = False
+    graph1: RootedDiGraph[T, R], graph2: RootedDiGraph[T, OtherRoot], *, normalize: bool = False
 ) -> float:
     """Calculate the edit distance between two rooted graphs.
 

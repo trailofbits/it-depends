@@ -226,11 +226,11 @@ class UbuntuResolver(DependencyResolver):
             )
         return ResolverAvailability(is_available=True)
 
-    def can_resolve_from_source(self, _repo: SourceRepository) -> bool:
+    def can_resolve_from_source(self, repo: SourceRepository) -> bool:  # noqa: ARG002
         """Check if the resolver can resolve from source."""
         return False
 
-    def resolve_from_source(self, _repo: SourceRepository, _cache: PackageCache | None = None) -> SourcePackage | None:
+    def resolve_from_source(self, repo: SourceRepository, cache: PackageCache | None = None) -> SourcePackage | None:  # noqa: ARG002
         """Resolve from source repository."""
         return None
 

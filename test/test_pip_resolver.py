@@ -2,6 +2,7 @@
 
 import subprocess
 from collections.abc import Iterator
+from email.message import Message
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -16,6 +17,7 @@ from packaging.requirements import Requirement
 from it_depends.dependencies import Dependency, SimpleSpec
 from it_depends.pip import PipResolver, PipSourcePackage
 from it_depends.reporting import Diagnostic, Event, reporting_session
+from it_depends.repository import SourceRepository
 
 
 @pytest.fixture
@@ -235,7 +237,7 @@ def test_legacy_local_version(installed: str | None) -> None:
         ValueError("invalid metadata"),
         subprocess.CalledProcessError(1, ["pip", "wheel"]),
         JohnnyError("no wheel"),
-        HTTPError("https://packages.example.invalid/release.whl", 404, "Not Found", None, None),
+        HTTPError("https://packages.example.invalid/release.whl", 404, "Not Found", Message(), None),
         URLError("offline"),
         BadZipFile("invalid wheel"),
     ],
@@ -293,3 +295,12 @@ def test_all_failed_releases_return_empty_with_diagnostics(diagnostics: list[Eve
         assert f"python-dateutil=={version}" in "\n".join(
             event.message for event in diagnostics if isinstance(event, Diagnostic)
         )
+
+
+@pytest.mark.parametrize("value", [None, "invalid", "none"])
+def test_local_source_requires_a_concrete_version(tmp_path: Path, value: str | None) -> None:
+    (tmp_path / "requirements.txt").touch()
+    if value is not None:
+        (tmp_path / "VERSION").write_text(value)
+    package = PipSourcePackage.from_repo(SourceRepository(tmp_path))
+    assert str(package.version) == "0.0.0"

@@ -20,12 +20,7 @@ from tempfile import TemporaryDirectory
 from urllib import request
 from urllib.error import HTTPError, URLError
 
-if TYPE_CHECKING:
-    from semantic_version import Version
-    from semantic_version.base import BaseSpec, Range, SimpleSpec
-else:
-    from semantic_version import Version  # noqa: TC002
-    from semantic_version.base import BaseSpec, Range, SimpleSpec
+from semantic_version.base import BaseSpec, Range, SimpleSpec
 
 from it_depends import vcs
 from it_depends._exec import resolve_executable
@@ -142,9 +137,9 @@ class GoSpec(SimpleSpec):
             expression = expression.removeprefix("=")
             return Range(operator=Range.OP_EQ, target=GoVersion(expression))
 
-    def __contains__(self, item: object) -> bool:
+    def __contains__(self, version: object) -> bool:
         """Check if item is contained in this Go spec."""
-        return bool(item == self.clause.target)
+        return bool(version == self.clause.target)
 
 
 class GoModule:
@@ -453,7 +448,7 @@ class GoResolver(DependencyResolver):
         return GoSpec(spec)
 
     @classmethod
-    def parse_version(cls, version_string: str) -> Version:
+    def parse_version(cls, version_string: str) -> GoVersion:
         """Parse a Go version string.
 
         Args:

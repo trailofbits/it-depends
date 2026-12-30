@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from .go import GoVersion
     from .resolver import DependencyResolver
 
 from semantic_version import SimpleSpec, Version
@@ -247,7 +248,7 @@ class Package:
     def __init__(
         self,
         name: str,
-        version: str | Version,
+        version: str | Version | GoVersion,
         source: str | DependencyResolver,
         dependencies: Iterable[Dependency] = (),
         vulnerabilities: Iterable[Vulnerability] = (),
@@ -266,7 +267,7 @@ class Package:
             version = Version(version)
         self.name: str = name
         self.alias_name: str | None = None
-        self.version: Version = version
+        self.version: Version | GoVersion = version
         self.dependencies: frozenset[Dependency] = frozenset(dependencies)
         if not isinstance(source, str):
             self.source: str = source.name
@@ -421,7 +422,7 @@ class SourcePackage(Package):
     def __init__(  # noqa: PLR0913, PLR0917
         self,
         name: str,
-        version: Version,
+        version: Version | GoVersion,
         source_repo: SourceRepository,
         source: str,
         dependencies: Iterable[Dependency] = (),

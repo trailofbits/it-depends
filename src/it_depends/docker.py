@@ -84,13 +84,16 @@ class Dockerfile:
 
     def __init__(self, path: Path) -> None:
         """Initialize Dockerfile from path."""
-        self._path: Path = path
+        self._path: Path | None = path
         self._len: int | None = None
         self._line_offsets: dict[int, int] = {}
 
     @property
     def path(self) -> Path:
         """Get Dockerfile path."""
+        if self._path is None:
+            msg = "InMemoryDockerfile only has a valid path when inside of its context manager"
+            raise ValueError(msg)
         return self._path
 
     @path.setter
@@ -172,20 +175,6 @@ class InMemoryDockerfile(Dockerfile):
         self._entries: int = 0
         self._tmpdir: Path | None = None
 
-    @property
-    def path(self) -> Path:
-        """Get Dockerfile path."""
-        path = super().path
-        if path is None:
-            msg = "InMemoryDockerfile only has a valid path when inside of its context manager"
-            raise ValueError(msg)
-        return path
-
-    @path.setter
-    def path(self, new_path: Path) -> None:
-        """Set Dockerfile path."""
-        self._path = new_path
-
     def __enter__(self) -> Self:
         """Enter context manager."""
         self._entries += 1
@@ -207,7 +196,7 @@ class InMemoryDockerfile(Dockerfile):
                 self.path.unlink()
             if self._tmpdir is not None:
                 shutil.rmtree(self._tmpdir)
-            self.path = None  # type: ignore[assignment]
+            self._path = None
 
 
 class DockerContainer:

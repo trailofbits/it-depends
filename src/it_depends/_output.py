@@ -26,7 +26,7 @@ from it_depends.reporting import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
     from typing import IO, Protocol
 
     import loguru
@@ -56,7 +56,10 @@ class PlainReporter:
     """Write conventional diagnostics and task boundaries to stderr."""
 
     def __init__(self, level: str = "info", *, stream: IO[str] | None = None) -> None:
-        numeric_level = logging.getLevelName(level.upper())
+        if sys.version_info >= (3, 11):
+            numeric_level = logging.getLevelNamesMapping().get(level.upper())
+        else:
+            numeric_level = logging.getLevelName(level.upper())
         try:
             self.level = Severity(logging.DEBUG if numeric_level == logging.NOTSET else numeric_level)
         except ValueError as error:
@@ -202,7 +205,7 @@ def _unreported_stderr(message: loguru.Message) -> None:
 
 
 @contextmanager
-def _loguru_reporting() -> Iterator[None]:
+def _loguru_reporting() -> Generator[None, None, None]:
     global _default_loguru_sink  # noqa: PLW0603 - Track only the default sink owned by Loguru.
     dependency_logger = _dependency_logger
     if dependency_logger is None:
@@ -232,7 +235,7 @@ def _loguru_reporting() -> Iterator[None]:
 
 
 @contextmanager
-def _stdlib_reporting() -> Iterator[None]:
+def _stdlib_reporting() -> Generator[None, None, None]:
     handler = _LoggingBridge()
     with ExitStack() as cleanup:
         for name in ("docker", "urllib3", "httpx", "unearth"):
@@ -243,7 +246,7 @@ def _stdlib_reporting() -> Iterator[None]:
 
 
 @contextmanager
-def _legacy_johnnydep_reporting() -> Iterator[None]:
+def _legacy_johnnydep_reporting() -> Generator[None, None, None]:
     if util.find_spec("johnnydep.pipper") is None:
         yield
         return
@@ -257,7 +260,7 @@ def _legacy_johnnydep_reporting() -> Iterator[None]:
 
 
 @contextmanager
-def third_party_reporting() -> Iterator[None]:
+def third_party_reporting() -> Generator[None, None, None]:
     """Route dependency diagnostics using the current analysis context."""
     global _adapter_users  # noqa: PLW0603 - Share adapter installation across CLI sessions.
     with _adapter_lock:

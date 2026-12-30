@@ -2,6 +2,7 @@ import json
 from subprocess import CompletedProcess
 
 import pytest
+from semantic_version import Version
 
 from it_depends.cache import InMemoryPackageCache
 from it_depends.cargo import CargoResolver, _parse_workspace_member, get_dependencies
@@ -79,7 +80,7 @@ def test_resolve_from_source_only_marks_resolved_deps(monkeypatch: pytest.Monkey
     # deps that cargo failed to resolve, so no package is yielded for them.
     source_pkg = SourcePackage(
         name="myapp",
-        version="0.1.0",
+        version=Version("0.1.0"),
         source_repo=repo,
         source="cargo",
         dependencies=[_dep("libfoo"), _dep("libbar")],

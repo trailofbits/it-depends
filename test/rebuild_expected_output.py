@@ -44,7 +44,7 @@ def get_container() -> DockerContainer:
         try:
             if not dockerfile_existed:
                 with dockerfile.path.open("w") as f:
-                    f.write_text(f"""FROM {container_type()}
+                    f.write(f"""FROM {container_type()}
 
                     RUN DEBIAN_FRONTEND=noninteractive apt-get update && \\
                         DEBIAN_FRONTEND=noninteractive apt-get install -y python3 python3-dev python3-pip docker.io \\
@@ -76,7 +76,7 @@ def rebuild(test: SmokeTest) -> None:
             "-o",
             str(test.expected_json.relative_to(IT_DEPENDS_DIR)),
             "--force",
-            cwd=IT_DEPENDS_DIR,
+            cwd=str(IT_DEPENDS_DIR),
             check_existence=False,
             rebuild=False,
             mounts=(
@@ -84,7 +84,7 @@ def rebuild(test: SmokeTest) -> None:
                 ("/var/run/docker.sock", "/var/run/docker.sock"),
             ),
             privileged=True,
-        )
+        ).returncode
         != 0
     ):
         msg = "it-depends exited with non-zero status for %s"
