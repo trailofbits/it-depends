@@ -6,7 +6,7 @@ import functools
 from abc import ABC, abstractmethod
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Self, cast
 
 from semantic_version import SimpleSpec, Version
 from semantic_version.base import AllOf, BaseSpec
@@ -90,12 +90,12 @@ class DependencyResolver(ABC):
     @classmethod
     def parse_spec(cls, spec: str) -> BaseSpec:
         """Parse a semantic version string into a semantic version object for this specific resolver."""
-        return SimpleSpec.parse(spec)
+        return cast("BaseSpec", SimpleSpec.parse(spec))
 
     @classmethod
     def parse_version(cls, version_string: str) -> Version | GoVersion:
         """Parse a version string into a version object for this specific resolver."""
-        return Version.coerce(version_string)
+        return cast("Version", Version.coerce(version_string))
 
     def docker_setup(self) -> DockerSetup | None:
         """Return an optional docker setup for running this resolver."""

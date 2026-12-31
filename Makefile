@@ -5,16 +5,15 @@ PY_IMPORT = it_depends
 ALL_PY_SRCS := $(shell find src -name '*.py') \
 	$(shell find test -name '*.py')
 
-# Optionally overriden by the user, if they're using a virtual environment manager.
-# Warning: changing this name to something else than '.venv' will make working with
-# uv harder.
-VENV ?= .venv
+# An explicit make VENV=... takes precedence over uv's environment setting.
+VENV := $(or $(UV_PROJECT_ENVIRONMENT),$(VENV),.venv)
+override UV_PROJECT_ENVIRONMENT := $(VENV)
+export UV_PROJECT_ENVIRONMENT
 
-# On Windows, venv scripts/shims are under `Scripts` instead of `bin`.
-VENV_BIN := $(VENV)/bin
-ifeq ($(OS),Windows_NT)
-	VENV_BIN := $(VENV)/Scripts
-endif
+# Make splits target and prerequisite names on unescaped spaces.
+space := $(subst ,, )
+VENV_DIR := $(subst $(space),\ ,$(VENV))
+INSTALLED := $(VENV_DIR)/.installed
 
 # Optionally overridden by the user in the `release` target.
 BUMP_ARGS :=
@@ -25,7 +24,6 @@ TESTS :=
 # Space-separated extras, e.g. make sync INSTALL_EXTRA="lint test".
 INSTALL_EXTRA := dev
 comma := ,
-space := $(subst ,, )
 EDITABLE_EXTRAS := $(subst $(space),$(comma),$(strip $(INSTALL_EXTRA)))
 
 # If the user selects a specific test pattern to run, set `pytest` to fail fast
@@ -45,14 +43,17 @@ all:
 	@echo "Run my targets individually!"
 
 .PHONY: dev
-dev: $(VENV)/pyvenv.cfg
+dev: $(INSTALLED)
 .PHONY: run
-run: $(VENV)/pyvenv.cfg
+run: $(INSTALLED)
 	uv run it-depends $(ARGS)
 
-$(VENV)/pyvenv.cfg: pyproject.toml
-	uv venv $(VENV)
-	uv pip install -e '.[$(EDITABLE_EXTRAS)]'
+$(VENV_DIR)/pyvenv.cfg:
+	uv venv "$(VENV)"
+
+$(INSTALLED): pyproject.toml $(VENV_DIR)/pyvenv.cfg
+	uv pip install --python "$(VENV)" -e '.[$(EDITABLE_EXTRAS)]'
+	touch "$@"
 
 # Deterministic install: reproduce the exact dependency versions pinned in
 # uv.lock instead of re-resolving from pyproject.toml (as `dev` does). Use this
@@ -62,17 +63,18 @@ $(VENV)/pyvenv.cfg: pyproject.toml
 .PHONY: sync
 sync:
 	uv sync --locked $(foreach extra,$(INSTALL_EXTRA),--extra $(extra))
+	touch "$(VENV)/.installed"
 
 .PHONY: lint lint-style typecheck
 lint: lint-style typecheck
 
-lint-style: $(VENV)/pyvenv.cfg
+lint-style: $(INSTALLED)
 	uv run ruff format --check
 	uv run ruff check
 	uv run interrogate -c pyproject.toml .
 
 # Without an explicit target, ty infers the minimum from requires-python.
-typecheck: $(VENV)/pyvenv.cfg
+typecheck: $(INSTALLED)
 	uv run ty check $(if $(TY_PYTHON_VERSION),--python-version $(TY_PYTHON_VERSION)) src test
 
 .PHONY: format
@@ -81,20 +83,20 @@ format:
 		uv run ruff check --fix
 
 .PHONY: test tests
-test tests: $(VENV)/pyvenv.cfg
+test tests: $(INSTALLED)
 	uv run pytest --timeout=600 --cov=$(PY_IMPORT) $(T) $(TEST_ARGS)
 	uv run coverage report -m $(COV_ARGS)
 
 .PHONY: integration
-integration: $(VENV)/pyvenv.cfg
+integration: $(INSTALLED)
 	uv run pytest --timeout=600 --runintegration --reruns 2 --reruns-delay 5 --cov=$(PY_IMPORT) $(TEST_ARGS)
 
 .PHONY: doc
-doc: $(VENV)/pyvenv.cfg
+doc: $(INSTALLED)
 	uv run pdoc -o html $(PY_IMPORT)
 
 .PHONY: package
-package: $(VENV)/pyvenv.cfg
+package: $(INSTALLED)
 	uv build
 
 .PHONY: test-package

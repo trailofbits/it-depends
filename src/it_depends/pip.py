@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from zipfile import BadZipFile
 
 from it_depends._commands import run_command
@@ -127,7 +127,7 @@ class PipResolver(DependencyResolver):
         """
         clause = spec.clause
         if hasattr(clause, "operator") and hasattr(clause, "target") and (clause.operator in (">=", ">")):
-            return clause.target
+            return clause.target if isinstance(clause.target, Version) else None
         return None
 
     @staticmethod
@@ -210,7 +210,7 @@ class PipResolver(DependencyResolver):
             # this will happen if the dist is for a local wheel:
             return none_default
         try:
-            return Version.coerce(version_str)
+            return cast("Version", Version.coerce(version_str))
         except ValueError:
             components = version_str.split(".")
             version_components_count = 4

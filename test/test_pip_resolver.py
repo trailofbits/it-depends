@@ -29,7 +29,7 @@ def diagnostics() -> Iterator[list[Event]]:
 
 @pytest.fixture
 def registry(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, list[str]]]:
-    releases = {
+    releases: dict[str, dict[str, list[str]]] = {
         "python-dateutil": {
             "2.8.1": ["six>=1.5"],
             "2.8.2": ["six>=1.5"],
@@ -144,7 +144,9 @@ def test_pinned_releases_preserve_index_and_environment(
     def info(req: Requirement, indexes: tuple[str, ...], environment: object) -> SimpleNamespace:
         assert indexes == index_urls
         assert environment == env
-        return get_info(req, indexes, environment)
+        result = get_info(req, indexes, environment)
+        assert isinstance(result, SimpleNamespace)
+        return result
 
     with patch("johnnydep.lib._get_info", side_effect=info):
         dist = JohnnyDist("example", index_urls=index_urls, env=env)
@@ -208,7 +210,9 @@ def test_release_metadata_errors_follow_supplied_policy(*, ignore_errors: bool) 
         if str(req.specifier) == "==2.8.1":
             message = "release metadata unavailable"
             raise ValueError(message)
-        return get_info(req, *args)
+        result = get_info(req, *args)
+        assert isinstance(result, SimpleNamespace)
+        return result
 
     with patch("johnnydep.lib._get_info", side_effect=info):
         dist = JohnnyDist("python-dateutil", ignore_errors=ignore_errors)
@@ -253,7 +257,9 @@ def test_public_resolver_retains_releases_after_metadata_failure(
     def info(req: Requirement, *args: object) -> SimpleNamespace:
         if str(req.specifier) == f"=={failed_version}":
             raise error
-        return get_info(req, *args)
+        result = get_info(req, *args)
+        assert isinstance(result, SimpleNamespace)
+        return result
 
     with patch("johnnydep.lib._get_info", side_effect=info):
         packages = list(PipResolver().resolve(Dependency.from_string("pip:python-dateutil@*")))

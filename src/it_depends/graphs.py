@@ -43,7 +43,9 @@ class RootedDiGraph(nx.DiGraph, Generic[T, R]):
             path_lengths = [self.shortest_path_length(root, node) for root in self.roots]
             return min(length for length in path_lengths if length >= 0)
         if self._shortest_path_from_root is None:
-            self._shortest_path_from_root = nx.single_source_shortest_path_length(self, next(iter(self.roots)))
+            self._shortest_path_from_root = cast(
+                "dict[T, int]", nx.single_source_shortest_path_length(self, next(iter(self.roots)))
+            )
         return self._shortest_path_from_root[node]
 
     def shortest_path_length(self, from_node: T | R, to_node: T) -> int:

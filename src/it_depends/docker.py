@@ -8,7 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, Self, cast
 
 from it_depends._commands import CommandCapture, run_command
 from it_depends.reporting import Severity, diagnostic
@@ -301,13 +301,13 @@ class DockerContainer:
     def client(self) -> docker.DockerClient:
         """Get Docker client."""
         if self._client is None:
-            self._client = docker.from_env()
+            self._client = cast("docker.DockerClient", docker.from_env())
         return self._client
 
     def exists(self) -> Image | None:
         """Check if container image exists."""
         try:
-            return self.client.images.get(self.name)
+            return cast("Image", self.client.images.get(self.name))
         except ImageNotFound:
             return None
 
@@ -319,7 +319,7 @@ class DockerContainer:
             run_command([self.docker_path, "pull", name])
             for image in self.client.images.list():
                 if name in image.tags:
-                    return image
+                    return cast("Image", image)
         except subprocess.CalledProcessError:
             diagnostic(Severity.WARNING, __name__, "Failed to pull Docker image %s", name)
         raise ImageNotFound(name)

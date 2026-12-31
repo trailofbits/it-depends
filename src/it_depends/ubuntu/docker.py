@@ -43,7 +43,7 @@ def is_running_ubuntu(check_version: str | None = None) -> bool:
                     version = m.group(1)
             else:
                 break
-    return is_ubuntu and (check_version is None or version == check_version)
+    return is_ubuntu and (check_version is None or check_version == version)
 
 
 def run_command(*args: str) -> bytes:

@@ -765,7 +765,14 @@ doc = [
     { name = "pdoc" },
 ]
 lint = [
+    { name = "coverage", extra = ["toml"] },
+    { name = "hypothesis" },
     { name = "interrogate" },
+    { name = "pretend" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "pytest-rerunfailures" },
+    { name = "pytest-timeout" },
     { name = "ruff" },
     { name = "ty" },
     { name = "types-html5lib" },
@@ -792,6 +799,7 @@ requires-dist = [
     { name = "hypothesis", marker = "extra == 'test'", specifier = "==6.168.5" },
     { name = "interrogate", marker = "extra == 'lint'" },
     { name = "it-depends", extras = ["doc", "lint", "test"], marker = "extra == 'dev'" },
+    { name = "it-depends", extras = ["test"], marker = "extra == 'lint'" },
     { name = "johnnydep", specifier = ">=1.20.6" },
     { name = "networkx", specifier = ">=3.4.2" },
     { name = "packaging", specifier = "==26.4" },

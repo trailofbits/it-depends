@@ -7,7 +7,10 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from test_smoke import IT_DEPENDS_DIR, SMOKE_TESTS, SmokeTest
+if __package__:
+    from test.test_smoke import IT_DEPENDS_DIR, SMOKE_TESTS, SmokeTest
+else:
+    from test_smoke import IT_DEPENDS_DIR, SMOKE_TESTS, SmokeTest
 
 from it_depends.docker import DockerContainer, Dockerfile
 
@@ -71,9 +74,9 @@ def rebuild(test: SmokeTest) -> None:
         container.run(
             "it-depends",
             str(test.snapshot_folder.relative_to(IT_DEPENDS_DIR)),
-            "-f",
+            "--output-format",
             "json",
-            "-o",
+            "--output-file",
             str(test.expected_json.relative_to(IT_DEPENDS_DIR)),
             "--force",
             cwd=str(IT_DEPENDS_DIR),
