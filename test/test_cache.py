@@ -138,3 +138,36 @@ class TestPackageCacheContains(TestCase):
         cache = InMemoryPackageCache()
         graph = cache.to_graph()
         assert len(list(graph)) == 0
+
+    def test_in_memory_keeps_npm_alias_targets_distinct(self) -> None:
+        # "dep": "npm:babel/core@8.1.0" and "dep": "npm:example/widget@8.1.0" share the
+        # local name and version but resolve to different registry targets with different
+        # dependencies. The DB cache keeps them apart (see test_db_aliases); the in-memory
+        # cache must not collapse them into one entry either.
+        babel = Package(
+            name="lodash",
+            version=Version.coerce("8.1.0"),
+            source="npm",
+            dependencies=(Dependency(package="left-pad", semantic_version=SimpleSpec(">=1.0.0"), source="npm"),),
+        )
+        babel.alias_name = "babel/core"
+        widget = Package(
+            name="lodash",
+            version=Version.coerce("8.1.0"),
+            source="npm",
+            dependencies=(Dependency(package="right-pad", semantic_version=SimpleSpec(">=1.0.0"), source="npm"),),
+        )
+        widget.alias_name = "example/widget"
+
+        cache = InMemoryPackageCache()
+        cache.add(babel)
+        cache.add(widget)
+
+        expected_targets = 2
+        assert len(cache) == expected_targets
+        assert babel in cache
+        assert widget in cache
+        by_alias = {pkg.alias_name: pkg for pkg in cache}
+        assert set(by_alias) == {"babel/core", "example/widget"}
+        assert {dep.package for dep in by_alias["babel/core"].dependencies} == {"left-pad"}
+        assert {dep.package for dep in by_alias["example/widget"].dependencies} == {"right-pad"}
