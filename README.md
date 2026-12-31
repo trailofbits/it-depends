@@ -92,6 +92,8 @@ it-depends npm:lodash --check-maintenance --stale-threshold 180
 
 ## Development
 
+Install the project before importing `it_depends` from a checkout. The package reads its version from installed metadata, which `make sync` provides through an editable install.
+
 ```shell
 git clone https://github.com/trailofbits/it-depends
 cd it-depends

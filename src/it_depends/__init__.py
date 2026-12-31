@@ -1,10 +1,11 @@
 """The `it-depends` APIs."""
 
-__version__ = "0.2.1"
-
 from importlib import import_module
+from importlib.metadata import version
 from pathlib import Path
 from pkgutil import iter_modules
+
+__version__ = version("it-depends")
 
 # Automatically load all modules in the `it_depends` package,
 # so all DependencyResolvers will auto-register themselves:

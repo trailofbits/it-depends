@@ -38,6 +38,10 @@ jobs:
       - name: test
         run: make test INSTALL_EXTRA=test
 
+      - name: Test the wheel and source distribution
+        if: matrix.python == '3.13'
+        run: make test-package
+
   minimum-johnnydep:
     runs-on: ubuntu-latest
     steps:
