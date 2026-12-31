@@ -6,11 +6,11 @@ Private helpers are exercised directly where they are the unit under test.
 
 import json
 import subprocess
+import sys
 from pathlib import Path
-from sys import version_info
 from unittest import mock
 
-if version_info < (3, 11):
+if sys.version_info < (3, 11):
     from typing_extensions import Self
 else:
     from typing import Self
@@ -145,12 +145,12 @@ def _mock_client(*images: mock.Mock) -> mock.Mock:
 
 
 def test_discover_podman_socket_rootless_uses_xdg_runtime_dir(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(docker_mod, "os", _FakeOS(1000, {"XDG_RUNTIME_DIR": "/run/user/1000"}))
+    monkeypatch.setattr(docker_mod, "os", _FakeOS(1000, {"XDG_RUNTIME_DIR": "/custom/runtime"}))
     monkeypatch.setattr(docker_mod, "Path", _FakePath)
     monkeypatch.setattr(_FakePath, "dir_exists", True)
     monkeypatch.setattr(_FakePath, "socket_exists", True)
 
-    assert _discover_podman_socket() == "unix:///run/user/1000/podman/podman.sock"
+    assert _discover_podman_socket() == "unix:///custom/runtime/podman/podman.sock"
 
 
 def test_discover_podman_socket_rootless_falls_back_to_default_runtime_dir(
@@ -226,16 +226,12 @@ def test_dockerfile_context_manager_returns_itself(tmp_path: Path) -> None:
         assert entered is dockerfile
 
 
-def test_dockerfile_len_counts_newlines(tmp_path: Path) -> None:
-    dockerfile = _write_dockerfile(tmp_path, _FROM_LINE + _RUN_LINE)
-
-    assert len(dockerfile) == _TWO_STEPS
-
-
-def test_dockerfile_len_ignores_a_file_without_a_trailing_newline(tmp_path: Path) -> None:
-    dockerfile = _write_dockerfile(tmp_path, "FROM base")
-
-    assert len(dockerfile) == 0
+@pytest.mark.parametrize(
+    ("content", "count"),
+    [("", 0), ("\n", 1), ("FROM base", 1), (_FROM_LINE + _RUN_LINE, 2), ("FROM base\r\nRUN x", 2)],
+)
+def test_dockerfile_len_counts_lines(tmp_path: Path, content: str, count: int) -> None:
+    assert len(_write_dockerfile(tmp_path, content)) == count
 
 
 def test_dockerfile_len_is_cached_until_the_path_changes(tmp_path: Path) -> None:
@@ -249,12 +245,14 @@ def test_dockerfile_len_is_cached_until_the_path_changes(tmp_path: Path) -> None
     assert len(dockerfile) == _THREE_LINES
 
 
-def test_dockerfile_get_line_finds_the_step_command(tmp_path: Path) -> None:
-    dockerfile = _write_dockerfile(tmp_path, _FROM_LINE + _RUN_LINE + "FROM other\n")
+@pytest.mark.parametrize("ending", ["", "\n", "\r\n"])
+def test_dockerfile_get_line_ignores_only_line_endings(tmp_path: Path, ending: str) -> None:
+    dockerfile = _write_dockerfile(tmp_path, "FROM base\r\nRUN x \nFROM base")
 
-    assert dockerfile.get_line(_FROM_LINE) == 0
-    assert dockerfile.get_line(_RUN_LINE, starting_line=1) == 1
-    assert dockerfile.get_line("FROM other\n", starting_line=2) == _TWO_STEPS
+    assert dockerfile.get_line("FROM base" + ending) == 0
+    assert dockerfile.get_line("RUN x " + ending, starting_line=1) == 1
+    assert dockerfile.get_line("RUN x" + ending) is None
+    assert dockerfile.get_line("FROM base" + ending, starting_line=1) == _TWO_STEPS
 
 
 def test_dockerfile_get_line_returns_none_for_an_unknown_command(tmp_path: Path) -> None:
@@ -263,10 +261,11 @@ def test_dockerfile_get_line_returns_none_for_an_unknown_command(tmp_path: Path)
     assert dockerfile.get_line("RUN unknown\n") is None
 
 
-def test_dockerfile_get_line_returns_none_for_an_out_of_range_starting_line(tmp_path: Path) -> None:
+@pytest.mark.parametrize("start", [-1, 1, 99])
+def test_dockerfile_get_line_returns_none_for_an_out_of_range_starting_line(tmp_path: Path, start: int) -> None:
     dockerfile = _write_dockerfile(tmp_path, _FROM_LINE)
 
-    assert dockerfile.get_line(_FROM_LINE, starting_line=99) is None
+    assert dockerfile.get_line(_FROM_LINE, starting_line=start) is None
 
 
 # --------------------------------------------------------------------------- #
@@ -319,6 +318,17 @@ def test_in_memory_dockerfile_nested_entries_keep_the_files(tmp_path: Path, monk
         assert path.exists()
 
     assert not path.exists()
+
+
+def test_in_memory_dockerfile_reindexes_on_reentry() -> None:
+    dockerfile = InMemoryDockerfile(_FROM_LINE)
+    with dockerfile:
+        assert len(dockerfile) == 1
+
+    dockerfile.content += _RUN_LINE
+    with dockerfile:
+        assert len(dockerfile) == _TWO_STEPS
+        assert dockerfile.get_line("RUN x", starting_line=1) == 1
 
 
 # --------------------------------------------------------------------------- #
@@ -439,17 +449,16 @@ def test_run_interactive_builds_the_expected_command(monkeypatch: pytest.MonkeyP
     container = _container()
     rebuild = mock.Mock()
     monkeypatch.setattr(container, "rebuild", rebuild)
-    call = mock.Mock(return_value=0)
+    call = mock.Mock(return_value=7)
     monkeypatch.setattr(docker_mod.subprocess, "call", call)
 
     result = container.run("echo", "hi")
 
     expected = [_DOCKER_BINARY, "run", "-it", "--rm", f"img:{_IMAGE_TAG}", "echo", "hi"]
     rebuild.assert_called_once_with()
-    assert call.call_args.args[0] == expected
-    assert call.call_args.kwargs["cwd"] == str(Path.cwd())
+    call.assert_called_once_with(expected, cwd=str(Path.cwd()), stdout=sys.stderr)
     assert isinstance(result, subprocess.CompletedProcess)
-    assert result.returncode == 0
+    assert result.returncode == call.return_value
 
 
 def test_run_non_interactive_passes_mounts_env_privileged_and_stdio(
@@ -460,13 +469,14 @@ def test_run_non_interactive_passes_mounts_env_privileged_and_stdio(
     completed: subprocess.CompletedProcess[bytes] = subprocess.CompletedProcess([_DOCKER_BINARY, "run"], 0)
     run = mock.Mock(return_value=completed)
     monkeypatch.setattr(docker_mod, "run_command", run)
+    monkeypatch.chdir(tmp_path)
     mount_source = tmp_path / "source"
 
     result = container.run(
         "ls",
         interactive=False,
-        mounts=[(mount_source, "/mnt"), (tmp_path / "rel", Path("/abs"))],
-        env={"A": 'va"lue'},
+        mounts=[(mount_source, "/mnt"), (Path("rel"), Path("/abs"))],
+        env={"A": 'va"lue', "B": "two words"},
         privileged=True,
         stdin=1,
         stdout=2,
@@ -479,11 +489,13 @@ def test_run_non_interactive_passes_mounts_env_privileged_and_stdio(
         "run",
         "--rm",
         "-v",
-        f"{mount_source.absolute()}:/mnt:cached",
+        f"{mount_source}:/mnt:cached",
         "-v",
-        f"{(tmp_path / 'rel').absolute()}:/abs:cached",
+        f"{tmp_path / 'rel'}:/abs:cached",
         "-e",
         'A=va"lue',
+        "-e",
+        "B=two words",
         "--privileged=true",
         f"img:{_IMAGE_TAG}",
         "ls",
@@ -611,11 +623,16 @@ def test_rebuild_parses_step_totals_from_the_stream(tmp_path: Path, monkeypatch:
     assert capture.writes == ["Step 1/2 : FROM base\n", "Step 2/2 : RUN x\n"]
 
 
-def test_rebuild_infers_the_step_count_from_the_dockerfile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    dockerfile = _write_dockerfile(tmp_path, _FROM_LINE + _RUN_LINE + "FROM other\n")
+@pytest.mark.parametrize("ending", ["\n", "", "\r\n"])
+def test_rebuild_advances_each_step_without_an_explicit_total(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    """A repeated command must advance to the next line regardless of the file ending (#329)."""
+    dockerfile = _write_dockerfile(tmp_path, _FROM_LINE + _RUN_LINE + "RUN x" + ending)
     container = _container(dockerfile=dockerfile)
     api = mock.Mock()
-    api.build.return_value = iter([json.dumps({"stream": "Step 1 : FROM base\n"}).encode()])
+    streams = ["Step 1 : FROM base\n", "Step 2 : RUN x\n", "Step 3 : RUN x\n"]
+    api.build.return_value = [json.dumps({"stream": stream}).encode() for stream in streams]
     monkeypatch.setattr(docker_mod, "_discover_podman_socket", lambda: None)
     container._client = mock.Mock(api=api)  # noqa: SLF001
     progress = _RecordingProgress()
@@ -626,29 +643,6 @@ def test_rebuild_infers_the_step_count_from_the_dockerfile(tmp_path: Path, monke
     container.rebuild(nocache=True)
 
     assert progress.total == _THREE_LINES
-    assert progress.updates == []
-    assert capture.writes == ["Step 1 : FROM base\n"]
+    assert progress.updates == [1, 1, 1]
+    assert capture.writes == streams
     assert api.build.call_args.kwargs["nocache"] is True
-
-
-def test_rebuild_infers_the_step_line_when_the_dockerfile_has_no_trailing_newline(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # ``get_line`` compares whole lines, including the newline, so a command can only
-    # match when it is the final line of a file that has no trailing newline.
-    dockerfile = _write_dockerfile(tmp_path, _FROM_LINE + _RUN_LINE + "FROM other")
-    container = _container(dockerfile=dockerfile)
-    api = mock.Mock()
-    api.build.return_value = iter([json.dumps({"stream": "Step 3 : FROM other\n"}).encode()])
-    monkeypatch.setattr(docker_mod, "_discover_podman_socket", lambda: None)
-    container._client = mock.Mock(api=api)  # noqa: SLF001
-    progress = _RecordingProgress()
-    capture = _RecordingCapture()
-    monkeypatch.setattr(docker_mod, "Task", lambda *_args, **_kwargs: progress)
-    monkeypatch.setattr(docker_mod, "CommandCapture", lambda *_args, **_kwargs: capture)
-
-    container.rebuild()
-
-    assert progress.total == _TWO_STEPS
-    assert progress.updates == [_TWO_STEPS]
-    assert capture.writes == ["Step 3 : FROM other\n"]
