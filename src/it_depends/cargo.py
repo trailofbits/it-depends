@@ -50,14 +50,15 @@ class CargoSpec(SimpleSpec):
                 if not cls.NAIVE_SPEC.match(block):
                     msg = f"Invalid simple block {block!r}"
                     raise ValueError(msg)
-                clause &= cls.parse_block(block)
+                clause = cast("Clause", clause & cls.parse_block(block))
 
             return clause
 
     def __str__(self) -> str:
         """Return string representation of the spec."""
         # remove the whitespace to canonicalize the spec
-        return ",".join(b.strip() for b in self.expression.split(","))
+        expression: str = self.expression
+        return ",".join(b.strip() for b in expression.split(","))
 
     def __or__(self, other: CargoSpec) -> CargoSpec:
         """Combine two CargoSpec instances."""

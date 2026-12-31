@@ -18,7 +18,7 @@ if version_info < (3, 11):
 else:
     from typing import Self
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -308,13 +308,13 @@ class DockerContainer:
     def client(self) -> docker.DockerClient:
         """Get Docker client."""
         if self._client is None:
-            self._client = docker.from_env()
+            self._client = cast("docker.DockerClient", docker.from_env())
         return self._client
 
     def exists(self) -> Image | None:
         """Check if container image exists."""
         try:
-            return self.client.images.get(self.name)
+            return cast("Image", self.client.images.get(self.name))
         except ImageNotFound:
             return None
 
@@ -326,7 +326,7 @@ class DockerContainer:
             run_command([self.docker_path, "pull", name])
             for image in self.client.images.list():
                 if name in image.tags:
-                    return image
+                    return cast("Image", image)
         except subprocess.CalledProcessError:
             diagnostic(Severity.WARNING, __name__, "Failed to pull Docker image %s", name)
         raise ImageNotFound(name)

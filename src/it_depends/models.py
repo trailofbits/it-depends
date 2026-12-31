@@ -166,7 +166,7 @@ class Dependency:
             isinstance(other, Dependency)
             and self.package == other.package
             and self.source == other.source
-            and self.semantic_version == other.semantic_version
+            and bool(self.semantic_version == other.semantic_version)
         )
 
     def __lt__(self, other: object) -> bool:
@@ -199,7 +199,7 @@ class Dependency:
         return (
             package.source == self.source
             and package.name == self.package
-            and self.semantic_version.match(package.version)
+            and bool(self.semantic_version.match(package.version))
         )
 
 
@@ -397,15 +397,13 @@ class Package:
     def __eq__(self, other: object) -> bool:
         """Check equality with another package."""
         if isinstance(other, Package):
-            return other.name == self.name and other.source == self.source and other.version == self.version
+            return other.name == self.name and other.source == self.source and bool(other.version == self.version)
         return False
 
     def __lt__(self, other: object) -> bool:
         """Compare packages for sorting."""
-        return isinstance(other, Package) and (self.name, self.source, self.version) < (
-            other.name,
-            other.source,
-            other.version,
+        return isinstance(other, Package) and bool(
+            (self.name, self.source, self.version) < (other.name, other.source, other.version)
         )
 
     def __hash__(self) -> int:

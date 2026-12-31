@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import subprocess
 from functools import lru_cache
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from it_depends._exec import resolve_executable
 from it_depends.dependencies import (
@@ -138,7 +138,7 @@ class UbuntuResolver(DependencyResolver):
             # TODO: Ubuntu versions can include "~", which the semantic_version # noqa: FIX002, TD002, TD003
             #       library does not like. So hack a fix by simply dropping everything after the tilde:
             raw_version = _sanitize_version(matched.group("version").split("~", maxsplit=1)[0])
-            return Version.coerce(raw_version)
+            return cast("Version", Version.coerce(raw_version))
         diagnostic(Severity.WARNING, __name__, "Failed to parse package %s %s", package_name, line)
         return None
 

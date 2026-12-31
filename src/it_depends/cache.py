@@ -128,7 +128,7 @@ class PackageCache(ABC):
         self,
         source: str | DependencyResolver,
         name: str,
-        version: str | Version,
+        version: str | Version | GoVersion,
     ) -> Package | None:
         """Get a package from the cache."""
         pkg = Package(source=source, name=name, version=version)

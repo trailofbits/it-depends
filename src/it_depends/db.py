@@ -18,7 +18,6 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     create_engine,
-    distinct,
     inspect,
     select,
 )
@@ -36,7 +35,7 @@ from .dependencies import (
 if TYPE_CHECKING:
     from sqlalchemy import ColumnElement
     from sqlalchemy.engine import Engine
-    from sqlalchemy.orm import InstrumentedAttribute
+    from sqlalchemy.orm import InstrumentedAttribute, Session
 
     from .dependencies import DependencyResolver
     from .go import GoVersion
@@ -285,6 +284,27 @@ class DBPackage(Base, Package):
         return DependencyMapping(self)
 
 
+def _package_versions(session: Session, package_full_name: str, *, source: str | None = None) -> Iterator[Package]:
+    """Get versions by full or unqualified name, optionally filtered by source."""
+    query = session.query(DBPackage)
+    if source is not None:
+        query = query.filter(DBPackage.source.like(source))
+    name = package_full_name
+    if ":" in package_full_name:
+        source, name = package_full_name.split(":", 1)
+        query = query.filter(DBPackage.source == source)
+    for package in query.filter(_match_name(DBPackage.name, name, source)):
+        yield package.to_package()
+
+
+def _package_full_names(session: Session, *, source: str | None = None) -> frozenset[str]:
+    """Get distinct qualified package names, optionally filtered by source."""
+    rows = session.query(DBPackage.source, DBPackage.name)
+    if source is not None:
+        rows = rows.filter(DBPackage.source.like(source))
+    return frozenset(f"{origin}:{name}" for origin, name in rows.distinct())
+
+
 class SourceFilteredPackageCache(PackageCache):
     """Package cache filtered by source."""
 
@@ -304,7 +324,7 @@ class SourceFilteredPackageCache(PackageCache):
 
     def __len__(self) -> int:
         """Return the number of packages in the cache."""
-        return self.parent.session.query(DBPackage).filter(DBPackage.source.like(self.source)).count()
+        return int(self.parent.session.query(DBPackage).filter(DBPackage.source.like(self.source)).count())
 
     def __iter__(self) -> Iterator[Package]:
         """Return iterator over packages in the cache."""
@@ -326,22 +346,12 @@ class SourceFilteredPackageCache(PackageCache):
         return SourceFilteredPackageCache(source, self.parent)
 
     def package_versions(self, package_full_name: str) -> Iterator[Package]:
-        """Get all versions of a package by name."""
-        yield from [
-            p.to_package()
-            for p in self.parent.session.query(DBPackage)
-            .filter(
-                DBPackage.name.like(package_full_name),
-                DBPackage.source.like(self.source),
-            )
-            .all()
-        ]
+        """Get versions by full or unqualified name within this source."""
+        return _package_versions(self.parent.session, package_full_name, source=self.source)
 
     def package_full_names(self) -> frozenset[str]:
-        """Get all full names of packages in the cache."""
-        return frozenset(
-            self.parent.session.query(distinct(DBPackage.name)).filter(DBPackage.source.like(self.source)).all()
-        )
+        """Get qualified package names within this source."""
+        return _package_full_names(self.parent.session, source=self.source)
 
     def __contains__(self, pkg: object) -> bool:
         """Check if package exists in this source-filtered cache."""
@@ -481,7 +491,7 @@ class DBPackageCache(PackageCache):
 
     def __len__(self) -> int:
         """Return the number of packages in the cache."""
-        return self.session.query(DBPackage).count()
+        return int(self.session.query(DBPackage).count())
 
     def __iter__(self) -> Iterator[Package]:
         """Return iterator over packages in the cache."""
@@ -499,23 +509,12 @@ class DBPackageCache(PackageCache):
         return SourceFilteredPackageCache(source, self)
 
     def package_versions(self, package_full_name: str) -> Iterator[Package]:
-        """Get all versions of a package by full name."""
-        if ":" in package_full_name:
-            source, name = package_full_name.split(":", 1)
-            query = self.session.query(DBPackage).filter(
-                DBPackage.name.like(name),
-                DBPackage.source.like(source),
-            )
-        else:
-            query = self.session.query(DBPackage).filter(DBPackage.name.like(package_full_name))
-        yield from [p.to_package() for p in query.all()]
+        """Get versions by full or unqualified name."""
+        return _package_versions(self.session, package_full_name)
 
     def package_full_names(self) -> frozenset[str]:
-        """Get all full names of packages in the cache."""
-        return frozenset(
-            f"{result[0]}:{result[1]}"
-            for result in self.session.query(distinct(DBPackage.source), distinct(DBPackage.name)).all()
-        )
+        """Get distinct qualified package names."""
+        return _package_full_names(self.session)
 
     def _make_query(self, to_match: str | Package, source: str | None = None) -> Any:  # noqa: ANN401
         """Create a database query for matching packages."""

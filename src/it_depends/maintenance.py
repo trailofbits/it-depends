@@ -69,7 +69,8 @@ def _repository_url(package: Package, get_json: Callable[[str], Any]) -> str | N
         return next((url for url in candidates if isinstance(url, str) and extract_github_repo(url)), None)
     if package.source == "npm":
         repository = get_json(f"https://registry.npmjs.org/{name}").get("repository")
-        return repository.get("url") if isinstance(repository, dict) else repository
+        url = repository.get("url") if isinstance(repository, dict) else repository
+        return url if isinstance(url, str) else None
     if package.source == "cargo":
         repository = get_json(f"https://crates.io/api/v1/crates/{name}")["crate"].get("repository")
         return repository if isinstance(repository, str) else None
