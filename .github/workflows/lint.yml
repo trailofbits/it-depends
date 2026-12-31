@@ -34,6 +34,8 @@ jobs:
         python: ["3.10", "3.11", "3.12", "3.13"]
     env:
       UV_PYTHON: ${{ matrix.python }}
+      # Exercise Make's install stamp outside the default .venv.
+      UV_PROJECT_ENVIRONMENT: .venv-ty
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,7 +45,9 @@ jobs:
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Install lint and test dependencies
-        run: make sync INSTALL_EXTRA=lint
+        run: |
+          make sync INSTALL_EXTRA=lint
+          test -f "$UV_PROJECT_ENVIRONMENT/.installed"
 
       - name: Type-check source and tests
         run: make typecheck INSTALL_EXTRA=lint TY_PYTHON_VERSION="$UV_PYTHON"
