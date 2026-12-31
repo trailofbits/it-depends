@@ -47,9 +47,18 @@ class Base(DeclarativeBase):
     """Base class for all database models."""
 
 
+def _escape_like(value: str) -> str:
+    """Escape SQL LIKE wildcard characters so a value is matched literally."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _match_name(column: Column[str], name: str, source: str | None) -> ColumnElement[bool]:
-    """Match npm identifiers literally while retaining existing matching for other sources."""
-    return column == name if source == "npm" else column.like(name)
+    """Match package names literally when a source is specified, preserving npm case sensitivity."""
+    if source == "npm":
+        return column == name
+    if source is not None:
+        return column.like(_escape_like(name), escape="\\")
+    return column.like(name)
 
 
 def _cache_version(item: Package | Dependency) -> str:
@@ -323,7 +332,7 @@ class SourceFilteredPackageCache(PackageCache):
             p.to_package()
             for p in self.parent.session.query(DBPackage)
             .filter(
-                DBPackage.name.like(package_name),
+                _match_name(DBPackage.name, package_name, self.source),
                 DBPackage.source.like(self.source),
             )
             .all()
@@ -495,7 +504,7 @@ class DBPackageCache(PackageCache):
         if ":" in package_full_name:
             source, name = package_full_name.split(":", 1)
             query = self.session.query(DBPackage).filter(
-                DBPackage.name.like(name),
+                _match_name(DBPackage.name, name, source),
                 DBPackage.source.like(source),
             )
         else:
