@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from functools import total_ordering
 from html.parser import HTMLParser
 from pathlib import Path
 from subprocess import DEVNULL, CalledProcessError
@@ -45,6 +46,17 @@ REQUIRE_LINE_MATCH = re.compile(REQUIRE_LINE_REGEX)
 REQUIRE_MATCH = re.compile(rf"\s*require\s+{REQUIRE_LINE_REGEX}")
 REQUIRE_BLOCK_MATCH = re.compile(r"\s*require\s+\(\s*")
 MODULE_MATCH = re.compile(r"\s*module\s+([^\s]+)\s*")
+# The version syntax of golang.org/x/mod/semver: a mandatory "v", and "v1" and "v1.2" as shorthands
+# for "v1.0.0" and "v1.2.0"
+VERSION_MATCH = re.compile(
+    r"v(?P<major>0|[1-9]\d*)"
+    r"(?:\.(?P<minor>0|[1-9]\d*)"
+    r"(?:\.(?P<patch>0|[1-9]\d*)"
+    r"(?:-(?P<prerelease>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?"
+    r")?)?",
+    re.ASCII,
+)
 
 GOPATH: str | None = os.environ.get("GOPATH", None)
 
@@ -101,6 +113,7 @@ def git_commit(path: str | None = None) -> str | None:
         return None
 
 
+@total_ordering
 class GoVersion:
     """Go version representation."""
 
@@ -110,9 +123,27 @@ class GoVersion:
         self.version_string = self.version_string.removeprefix("=")
         self.build: bool = False  # This is to appease semantic_version.base.SimpleSpec
 
+    def _sort_key(self) -> tuple[bool, tuple[int, int, int], bool, tuple[tuple[bool, int, str], ...], str]:
+        """Return a key that orders versions by Go module version precedence.
+
+        Strings that are not valid versions sort before all valid ones, as in golang.org/x/mod/semver.
+        Versions of equal precedence (such as those that only differ in build metadata) are not equal
+        to each other, so they fall back to the order of their strings.
+        """
+        match = VERSION_MATCH.fullmatch(self.version_string)
+        if match is None:
+            return False, (0, 0, 0), False, (), self.version_string
+        release = (int(match["major"]), int(match["minor"] or 0), int(match["patch"] or 0))
+        identifiers = match["prerelease"].split(".") if match["prerelease"] else []
+        # numeric identifiers are compared as numbers, and sort before alphanumeric ones
+        prerelease = tuple((False, int(i), "") if i.isdecimal() else (True, 0, i) for i in identifiers)
+        return True, release, not prerelease, prerelease, self.version_string
+
     def __lt__(self, other: object) -> bool:
-        """Compare Go versions for sorting."""
-        return self.version_string < str(other)
+        """Compare Go versions by precedence."""
+        if not isinstance(other, GoVersion):
+            return NotImplemented
+        return self._sort_key() < other._sort_key()
 
     def __eq__(self, other: object) -> bool:
         """Check equality with another Go version."""
