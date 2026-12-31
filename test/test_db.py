@@ -81,3 +81,55 @@ class TestDB(TestCase):
             smaller_pkg = Package(name="package", version=Version.coerce("1.0.0"), source=UnusedResolver())
             with pytest.raises(ValueError, match=r"Package .* has already been resolved with more dependencies"):
                 cache.add(smaller_pkg)
+
+
+def test_sqlite_cache_treats_underscores_and_percent_as_literals() -> None:
+    with DBPackageCache() as cache:
+        cache.add(Package("foo_bar", "1.0.0", "pip"))
+        cache.add(Package("fooxbar", "2.0.0", "pip"))
+        cache.add(Package("foo%bar", "3.0.0", "pip"))
+
+        assert [p.name for p in cache.package_versions("pip:foo_bar")] == ["foo_bar"]
+        assert [p.name for p in cache.package_versions("pip:FOO_BAR")] == ["foo_bar"]
+        assert [p.name for p in cache.package_versions("pip:foo%bar")] == ["foo%bar"]
+
+        view = cache.from_source("pip")
+        assert [p.name for p in view.package_versions("foo_bar")] == ["foo_bar"]
+        assert [p.name for p in view.package_versions("FOO_BAR")] == ["foo_bar"]
+        assert [p.name for p in view.package_versions("foo%bar")] == ["foo%bar"]
+
+        assert sorted(p.name for p in cache.match("foo%")) == ["foo%bar", "foo_bar", "fooxbar"]
+        assert sorted(p.name for p in cache.package_versions("foo%")) == ["foo%bar", "foo_bar", "fooxbar"]
+
+
+def test_sqlite_cache_inserts_same_version_with_underscore_name() -> None:
+    with DBPackageCache() as cache:
+        existing = Package("fooxbar", "1.0.0", "pip")
+        underscore = Package("foo_bar", "1.0.0", "pip")
+        cache.add(existing)
+
+        assert underscore not in cache
+        cache.add(underscore)
+
+        assert sorted(p.name for p in cache) == ["foo_bar", "fooxbar"]
+        assert [p.name for p in cache.match(Dependency("foo_bar", "pip"))] == ["foo_bar"]
+
+        cache.set_resolved(Dependency("fooxbar", "pip", SimpleSpec("==1.0.0")))
+        assert not cache.was_resolved(Dependency("foo_bar", "pip", SimpleSpec("==1.0.0")))
+        cache.set_updated(existing, "extra")
+        assert not cache.was_updated(underscore, "extra")
+
+
+def test_sqlite_cache_preserves_npm_case_sensitivity_with_underscores() -> None:
+    with DBPackageCache() as cache:
+        cache.add(Package("Foo_Bar", "1.0.0", "npm"))
+        cache.add(Package("foo_bar", "1.0.0", "npm"))
+        cache.add(Package("FooxBar", "1.0.0", "npm"))
+
+        assert sorted(p.name for p in cache) == ["Foo_Bar", "FooxBar", "foo_bar"]
+        assert [p.name for p in cache.package_versions("npm:Foo_Bar")] == ["Foo_Bar"]
+        assert [p.name for p in cache.package_versions("npm:foo_bar")] == ["foo_bar"]
+
+        view = cache.from_source("npm")
+        assert [p.name for p in view.package_versions("Foo_Bar")] == ["Foo_Bar"]
+        assert [p.name for p in view.package_versions("foo_bar")] == ["foo_bar"]
