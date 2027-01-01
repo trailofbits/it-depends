@@ -13,7 +13,7 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from re import Pattern
-from typing import TYPE_CHECKING, TypeVar, cast
+from typing import TYPE_CHECKING, ClassVar
 
 from typing_extensions import Self
 
@@ -34,13 +34,10 @@ class GoVCSConfigError(VCSResolutionError):
     """Raised when Go VCS configuration is invalid."""
 
 
-T = TypeVar("T")
-
-
 class VCS:
     """Base class for version control systems."""
 
-    _DEFAULT_INSTANCE: VCS
+    _DEFAULT_INSTANCE: ClassVar[Self]
 
     def __init__(self, name: str, cmd: str, scheme: Iterable[str], ping_cmd: Iterable[str]) -> None:
         """Initialize a VCS instance.
@@ -67,12 +64,13 @@ class VCS:
 
     def __init_subclass__(cls, **kwargs: object) -> None:
         """Set the default instance when subclassing."""
-        cls._DEFAULT_INSTANCE = cls()  # type: ignore[call-arg]
+        # Each concrete VCS supplies its own zero-argument constructor.
+        cls._DEFAULT_INSTANCE = cls()  # ty: ignore[missing-argument]
 
     @classmethod
     def default_instance(cls) -> Self:
         """Get the default instance of this VCS class."""
-        return cast("T", cls._DEFAULT_INSTANCE)  # type: ignore[valid-type]
+        return cls._DEFAULT_INSTANCE
 
     def ping(self, repo: str) -> str | None:
         """Test if a repository is accessible.

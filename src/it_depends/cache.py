@@ -21,6 +21,7 @@ from .resolver import DependencyResolver
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
+    from .go import GoVersion
     from .graph import DependencyGraph
     from .models import Package, Version
 else:
@@ -109,7 +110,7 @@ class PackageCache(ABC):
         """Return the latest package version that matches the given dependency, or None if no packages match."""
         latest: Package | None = None
         for p in self.match(to_match):
-            if latest is None or p.version >= latest.version:
+            if latest is None or not p.version < latest.version:
                 latest = p
         return latest
 
@@ -127,7 +128,7 @@ class PackageCache(ABC):
         self,
         source: str | DependencyResolver,
         name: str,
-        version: str | Version,
+        version: str | Version | GoVersion,
     ) -> Package | None:
         """Get a package from the cache."""
         pkg = Package(source=source, name=name, version=version)
@@ -258,11 +259,11 @@ class PackageCache(ABC):
 class InMemoryPackageCache(PackageCache):
     """In-memory implementation of package cache."""
 
-    def __init__(self, _cache: dict[str, dict[str, dict[Version, Package]]] | None = None) -> None:
+    def __init__(self, _cache: dict[str, dict[str, dict[Version | GoVersion, Package]]] | None = None) -> None:
         """Initialize in-memory package cache."""
         super().__init__()
         if _cache is None:
-            self._cache: dict[str, dict[str, dict[Version, Package]]] = {}
+            self._cache: dict[str, dict[str, dict[Version | GoVersion, Package]]] = {}
         else:
             self._cache = _cache
         self._resolved: dict[str, set[Dependency]] = defaultdict(set)  # source:package -> dep

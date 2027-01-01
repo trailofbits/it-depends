@@ -1,4 +1,4 @@
-"""Check a built distribution and its installation under Python 3.13."""
+"""Check a built distribution and its installation."""
 
 import sys
 import tarfile
@@ -6,9 +6,12 @@ from importlib.metadata import distribution
 from pathlib import Path
 from zipfile import ZipFile
 
-import tomllib
-
 import it_depends
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 
 def check_distribution(archive: Path) -> None:

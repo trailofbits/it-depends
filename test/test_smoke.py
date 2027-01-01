@@ -6,6 +6,7 @@ import zipfile
 from collections.abc import Callable
 from functools import wraps
 from pathlib import Path
+from typing import TypeVar
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
@@ -276,16 +277,19 @@ def assert_resolution_invariants(actual: ResolutionObj, expected: ResolutionObj,
     assert not missing, f"resolution missing expected package(s) {sorted(missing)} (see {actual_json})"
 
 
+_Case = TypeVar("_Case", bound=TestCase)
+
+
 def gh_smoke_test(
     user_name: str, repo_name: str, commit: str
-) -> Callable[[Callable[[TestCase, PackageRepository], None]], Callable[[TestCase], None]]:
+) -> Callable[[Callable[[_Case, PackageRepository], None]], Callable[[_Case], None]]:
     smoke_test = SmokeTest(user_name, repo_name, commit)
     SMOKE_TESTS.add(smoke_test)
 
-    def do_smoke_test(func: Callable[[TestCase, PackageRepository], None]) -> Callable[[TestCase], None]:
+    def do_smoke_test(func: Callable[[_Case, PackageRepository], None]) -> Callable[[_Case], None]:
         @pytest.mark.integration
         @wraps(func)
-        def wrapper(self: TestCase) -> None:
+        def wrapper(self: _Case) -> None:
             package_list = smoke_test.run()
             result_it_depends = package_list.to_obj()
             with smoke_test.actual_json.open("w") as f:

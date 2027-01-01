@@ -7,7 +7,7 @@ import select
 import signal
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from time import monotonic, sleep
@@ -48,7 +48,7 @@ _cli.main()
 
 
 @contextmanager
-def terminals() -> Iterator[tuple[tuple[int, int], ...]]:
+def terminals() -> Generator[tuple[tuple[int, int], ...], None, None]:
     """Create independent input, result, and diagnostic terminals."""
     pairs = tuple(os.openpty() for _ in range(3))
     try:
@@ -215,6 +215,7 @@ def test_headless_interruption_never_prompts_or_emits_partial_json() -> None:
             assert process.wait(timeout=5) == expected_status
             rendered += remaining(diagnostics)
             assert b"partial results?" not in rendered
+            assert process.stdout is not None
             assert process.stdout.read() == b""
         finally:
             if process.poll() is None:

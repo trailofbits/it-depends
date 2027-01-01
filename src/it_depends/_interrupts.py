@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 from it_depends._dashboard import RichReporter
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
     from types import FrameType
 
     from it_depends._commands import CommandSession
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 
 @contextmanager
-def cli_interrupts(reporter: PlainReporter, commands: CommandSession) -> Iterator[None]:
+def cli_interrupts(reporter: PlainReporter, commands: CommandSession) -> Generator[None, None, None]:
     """Restore presentation on interruption; a repeated interrupt forces CLI termination."""
     if current_thread() is not main_thread():
         yield

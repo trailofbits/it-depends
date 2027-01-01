@@ -6,7 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 from zipfile import BadZipFile
 
 from it_depends._commands import run_command
@@ -42,7 +42,7 @@ class PipResolver(DependencyResolver):
     def can_resolve_from_source(self, repo: SourceRepository) -> bool:
         """Check if this resolver can resolve from the given source repository."""
         return (
-            (self.is_available() and (repo.path / "setup.py").exists())
+            (bool(self.is_available()) and (repo.path / "setup.py").exists())
             or (repo.path / "requirements.txt").exists()
             or (repo.path / "pyproject.toml").exists()
         )
@@ -127,7 +127,7 @@ class PipResolver(DependencyResolver):
         """
         clause = spec.clause
         if hasattr(clause, "operator") and hasattr(clause, "target") and (clause.operator in (">=", ">")):
-            return clause.target
+            return clause.target if isinstance(clause.target, Version) else None
         return None
 
     @staticmethod
@@ -210,7 +210,7 @@ class PipResolver(DependencyResolver):
             # this will happen if the dist is for a local wheel:
             return none_default
         try:
-            return Version.coerce(version_str)
+            return cast("Version", Version.coerce(version_str))
         except ValueError:
             components = version_str.split(".")
             version_components_count = 4
@@ -342,6 +342,15 @@ class PipSourcePackage(SourcePackage):
     """Source package for Python packages."""
 
     @staticmethod
+    def _source_version(value: str, path: Path) -> Version:
+        """Use the existing source fallback when a local version cannot be parsed."""
+        version = PipResolver.get_version(value)
+        if version is None:
+            version = Version("0.0.0")
+            diagnostic(Severity.INFO, __name__, "Could not detect %s version. Using: %s", path, version)
+        return version
+
+    @staticmethod
     def from_dist(dist: JohnnyDist, source_path: Path) -> PipSourcePackage:
         """Create a PipSourcePackage from a JohnnyDist.
 
@@ -357,7 +366,7 @@ class PipSourcePackage(SourcePackage):
         version_str = version_str.removeprefix("==")
         return PipSourcePackage(
             name=dist.name,
-            version=PipResolver.get_version(version_str),
+            version=PipSourcePackage._source_version(version_str, source_path),
             dependencies=PipResolver.get_dependencies(dist),
             source_repo=SourceRepository(source_path),
             source="pip",
@@ -405,12 +414,9 @@ class PipSourcePackage(SourcePackage):
             # We just have a requirements.txt and no setup.py
             # Use the directory name as the package name
             name = repo.path.absolute().name
-            if (repo.path / "VERSION").exists():
-                with (repo.path / "VERSION").open() as f:
-                    version = PipResolver.get_version(f.read().strip())
-            else:
-                version = PipResolver.get_version("0.0.0")
-                diagnostic(Severity.INFO, __name__, "Could not detect %s version. Using: %s", repo.path, version)
+            version_file = repo.path / "VERSION"
+            raw_version = version_file.read_text().strip() if version_file.exists() else "none"
+            version = PipSourcePackage._source_version(raw_version, repo.path)
             return PipSourcePackage(
                 name=name,
                 version=version,

@@ -11,7 +11,7 @@ from it_depends._commands import run_command as execute
 from it_depends.reporting import Severity, diagnostic
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Iterator
 
     from it_depends.models import Package
 
@@ -330,9 +330,9 @@ class CMakeResolver(DependencyResolver):
             "ONLY_CMAKE_FIND_ROOT_PATH",
             "NO_CMAKE_FIND_ROOT_PATH",
         )
-        args = self._get_names(list(args[1:]), list(keywords))
+        libraries = self._get_names(list(args[1:]), list(keywords))
 
-        names = list({name if name.startswith("lib") else f"lib{name}" for name in args})
+        names = list({name if name.startswith("lib") else f"lib{name}" for name in libraries})
         query = make_library_query(names)
         yield (
             file_to_package(
@@ -471,13 +471,12 @@ class CMakeResolver(DependencyResolver):
                     continue
 
                 stripped_line = line.strip("\n")
-                parsed: Iterable[cmake_parsing.BlankLine | cmake_parsing._Command] = ()
 
                 try:
                     parsed = cmake_parsing.parse(stripped_line)
                 except Exception as e:  # noqa: BLE001
                     diagnostic(Severity.DEBUG, __name__, "Parsing error: %s", e)
-                    # ignore parsing exceptions for now
+                    continue
 
                 for token in parsed:
                     try:

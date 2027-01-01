@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 from it_depends.reporting import CommandFinished, CommandOutput, CommandStarted, Severity, emit, in_context
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Generator, Sequence
     from io import BufferedReader
     from pathlib import Path
     from typing import IO
@@ -76,7 +76,7 @@ class CommandCapture:
                 emit(CommandOutput(self.command_id, stream, line))
 
     @contextmanager
-    def running(self) -> Iterator[CommandCapture]:
+    def running(self) -> Generator[CommandCapture, None, None]:
         """Report lifecycle for an external API operation, such as a Docker build."""
         emit(CommandStarted(self.command_id, self.argv))
         status = 1
@@ -154,7 +154,7 @@ class CommandSession:
                         self.processes.discard(process)
 
     @contextmanager
-    def running(self) -> Iterator[CommandSession]:
+    def running(self) -> Generator[CommandSession, None, None]:
         """Bind this registry to the current analysis and its captured worker contexts."""
         token = _session.set(self)
         try:
@@ -164,7 +164,7 @@ class CommandSession:
             _session.reset(token)
 
     @contextmanager
-    def launch(self, start: Callable[[], subprocess.Popen[bytes]]) -> Iterator[subprocess.Popen[bytes]]:
+    def launch(self, start: Callable[[], subprocess.Popen[bytes]]) -> Generator[subprocess.Popen[bytes], None, None]:
         """Start and register a child atomically with respect to cancellation."""
         with self.lock:
             if self.cancelled:
@@ -180,7 +180,7 @@ class CommandSession:
 
 
 @contextmanager
-def resolution_commands() -> Iterator[None]:
+def resolution_commands() -> Generator[None, None, None]:
     """Bind worker commands to this resolution and cancel them before the pool joins."""
     session = _session.get()
     if session is None:

@@ -6,10 +6,11 @@ import functools
 from abc import ABC, abstractmethod
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from semantic_version import SimpleSpec, Version
 from semantic_version.base import AllOf, BaseSpec
+from typing_extensions import Self
 
 from it_depends.models import Dependency
 from it_depends.reporting import Severity, diagnostic
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
     from it_depends.cache import PackageCache
+    from it_depends.go import GoVersion
     from it_depends.models import Package, SourcePackage
     from it_depends.repository import SourceRepository
 
@@ -60,9 +62,9 @@ class DependencyResolver(ABC):
 
     name: str
     description: str
-    _instance: DependencyResolver | None = None
+    _instance: Self | None = None
 
-    def __new__(cls, *args: object, **kwargs: object) -> DependencyResolver:  # noqa: PYI034
+    def __new__(cls, *args: object, **kwargs: object) -> Self:
         """Create a singleton instance."""
         if not isinstance(cls._instance, cls):
             cls._instance = super().__new__(cls, *args, **kwargs)
@@ -87,14 +89,14 @@ class DependencyResolver(ABC):
         raise NotImplementedError
 
     @classmethod
-    def parse_spec(cls, spec: str) -> SimpleSpec:
+    def parse_spec(cls, spec: str) -> BaseSpec:
         """Parse a semantic version string into a semantic version object for this specific resolver."""
-        return SimpleSpec.parse(spec)
+        return cast("BaseSpec", SimpleSpec.parse(spec))
 
     @classmethod
-    def parse_version(cls, version_string: str) -> Version:
+    def parse_version(cls, version_string: str) -> Version | GoVersion:
         """Parse a version string into a version object for this specific resolver."""
-        return Version.coerce(version_string)
+        return cast("Version", Version.coerce(version_string))
 
     def docker_setup(self) -> DockerSetup | None:
         """Return an optional docker setup for running this resolver."""
@@ -114,7 +116,7 @@ class DependencyResolver(ABC):
         """Resolve any new `SourcePackage`s in this repo."""
         raise NotImplementedError
 
-    def can_update_dependencies(self, _package: Package) -> bool:
+    def can_update_dependencies(self, package: Package) -> bool:  # noqa: ARG002
         """Check if this resolver can update dependencies."""
         return False
 

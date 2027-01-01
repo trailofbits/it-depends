@@ -18,6 +18,14 @@ from it_depends.dependencies import (
     resolver_by_name,
     resolvers,
 )
+from it_depends.go import GoVersion
+
+
+def test_get_go_package() -> None:
+    pkg = Package("example.org/mod", GoVersion("v1.2.3"), "go")
+    cache = InMemoryPackageCache()
+    cache.add(pkg)
+    assert cache.get(pkg.source, pkg.name, pkg.version) == pkg
 
 
 class TestPackageCacheContains(TestCase):

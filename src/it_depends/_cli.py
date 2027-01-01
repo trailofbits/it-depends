@@ -201,7 +201,7 @@ def _write_stdout(text: str) -> None:
 
 
 def main() -> None:
-    settings = Settings()  # type: ignore[call-arg]
+    settings = Settings()
     if settings.explore:
         _explore(settings)
         return

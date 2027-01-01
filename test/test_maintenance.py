@@ -53,7 +53,7 @@ def _response(data: object) -> Mock:
     return Mock(json=Mock(return_value=data))
 
 
-def _commits(date: str) -> list[dict]:
+def _commits(date: str | None) -> list[dict]:
     return [{"commit": {"committer": {"date": date}}}]
 
 
