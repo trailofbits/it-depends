@@ -48,11 +48,20 @@ class Base(DeclarativeBase):
     """Base class for all database models."""
 
 
+def _escape_like(value: str) -> str:
+    """Escape SQL LIKE wildcard characters so a value is matched literally."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _match_name(
     column: ColumnElement[str] | InstrumentedAttribute[str], name: str, source: str | None
 ) -> ColumnElement[bool]:
-    """Match npm identifiers literally while retaining existing matching for other sources."""
-    return column == name if source == "npm" else column.like(name)
+    """Match package names literally when a source is specified, preserving npm case sensitivity."""
+    if source == "npm":
+        return column == name
+    if source is not None:
+        return column.like(_escape_like(name), escape="\\")
+    return column.like(name)
 
 
 def _cache_version(item: Package | Dependency) -> str:
