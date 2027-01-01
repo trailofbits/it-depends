@@ -35,6 +35,11 @@ from it_depends import __version__ as it_depends_version
 from it_depends._exec import resolve_executable
 from it_depends.reporting import Task
 
+_BUILD_STEP = re.compile(
+    r"^Step\s+(?P<number>\d+)(?:/(?P<total>\d+))?\s+:\s+(?P<command>.+)$",
+    re.MULTILINE,
+)
+
 
 def _build_message(line: bytes, image: str) -> str:
     try:
@@ -84,21 +89,22 @@ class Dockerfile:
 
     def __init__(self, path: Path) -> None:
         """Initialize Dockerfile from path."""
-        self._path: Path = path
-        self._len: int | None = None
-        self._line_offsets: dict[int, int] = {}
+        self._path: Path | None = path
+        self._line_offsets: list[int] | None = None
 
     @property
     def path(self) -> Path:
         """Get Dockerfile path."""
+        if self._path is None:
+            msg = f"{type(self).__name__} only has a valid path when inside of its context manager"
+            raise ValueError(msg)
         return self._path
 
     @path.setter
     def path(self, new_path: Path) -> None:
         """Set Dockerfile path."""
         self._path = new_path
-        self._len = None
-        self._line_offsets = {}
+        self._line_offsets = None
 
     def __enter__(self) -> Self:
         """Enter context manager."""
@@ -115,41 +121,33 @@ class Dockerfile:
         """Get Dockerfile directory."""
         return self.path.parent
 
-    def __len__(self) -> int:
-        """Return the number of lines in the file."""
-        if self._len is None:
-            self._len = 0
-            self._line_offsets[0] = 0  # line 0 starts at offset 0
+    def _get_line_offsets(self) -> list[int]:
+        if self._line_offsets is None:
+            offsets = []
             offset = 0
             with self.path.open("rb") as f:
-                while True:
-                    chunk = f.read(1)
-                    if len(chunk) == 0:
-                        break
-                    if chunk == b"\n":
-                        self._len += 1
-                        self._line_offsets[self._len] = offset + 1
-                    offset += 1
-        return self._len
+                for line in f:
+                    offsets.append(offset)
+                    offset += len(line)
+            self._line_offsets = offsets
+        return self._line_offsets
+
+    def __len__(self) -> int:
+        """Return the number of lines in the file."""
+        return len(self._get_line_offsets())
 
     def get_line(self, step_command: str, starting_line: int = 0) -> int | None:
-        """Return the line number of the associated step command."""
-        if self._len is None:
-            # we need to call __len__ to set self._line_offsets
-            _ = len(self)
-        if starting_line not in self._line_offsets:
+        """Find a command at or after a zero-based line, ignoring only line endings."""
+        offsets = self._get_line_offsets()
+        if not 0 <= starting_line < len(offsets):
             return None
-        with self.path.open() as f:
-            f.seek(self._line_offsets[starting_line])
-            line_offset = 0
-            while True:
-                line = f.readline()
-                if line == "":
-                    break
-                if line == step_command:
-                    return starting_line + line_offset
-                line_offset += 1
-            return None
+        command = step_command.rstrip("\r\n").encode()
+        with self.path.open("rb") as f:
+            f.seek(offsets[starting_line])
+            for number, line in enumerate(f, start=starting_line):
+                if line.rstrip(b"\r\n") == command:
+                    return number
+        return None
 
 
 class InMemoryFile:
@@ -172,20 +170,6 @@ class InMemoryDockerfile(Dockerfile):
         self._entries: int = 0
         self._tmpdir: Path | None = None
 
-    @property
-    def path(self) -> Path:
-        """Get Dockerfile path."""
-        path = super().path
-        if path is None:
-            msg = "InMemoryDockerfile only has a valid path when inside of its context manager"
-            raise ValueError(msg)
-        return path
-
-    @path.setter
-    def path(self, new_path: Path) -> None:
-        """Set Dockerfile path."""
-        self._path = new_path
-
     def __enter__(self) -> Self:
         """Enter context manager."""
         self._entries += 1
@@ -203,11 +187,39 @@ class InMemoryDockerfile(Dockerfile):
         """Exit context manager."""
         self._entries -= 1
         if self._entries == 0:
-            if self.path is not None:
-                self.path.unlink()
             if self._tmpdir is not None:
                 shutil.rmtree(self._tmpdir)
-            self.path = None  # type: ignore[assignment]
+            self._path = None
+            self._line_offsets = None
+
+
+def _report_build_step(
+    task: Task,
+    dockerfile: Dockerfile,
+    step: re.Match[str],
+    docker_total: int | None,
+) -> int | None:
+    """Use line estimates until Docker supplies a total, then keep counting steps."""
+    if docker_total is None and step["total"] is None:
+        task.set_total(len(dockerfile))
+        line = dockerfile.get_line(step["command"], starting_line=task.completed)
+        if line is not None:
+            task.advance(line + 1 - task.completed)
+        return None
+
+    current = int(step["number"])
+    if docker_total is None:
+        docker_total = int(step["total"])
+        if not 1 <= current <= docker_total:
+            return None
+        # Correct an oversized line estimate before publishing a smaller step total.
+        if task.completed > current:
+            task.advance(current - task.completed)
+        task.set_total(docker_total)
+
+    if task.completed < current <= docker_total:
+        task.advance(current - task.completed)
+    return docker_total
 
 
 class DockerContainer:
@@ -340,7 +352,7 @@ class DockerContainer:
             diagnostic(Severity.WARNING, __name__, "Failed to pull Docker image %s", name)
         raise ImageNotFound(name)
 
-    def rebuild(self, *, nocache: bool = False) -> None:  # noqa: C901
+    def rebuild(self, *, nocache: bool = False) -> None:
         """Rebuild container image."""
         if self.dockerfile is None:
             _ = self.pull()
@@ -359,8 +371,7 @@ class DockerContainer:
             Task("Archiving the build directory").running() as t,
             CommandCapture(("docker", "build", self.name)).running() as build_output,
         ):
-            last_line = 0
-            last_step = None
+            docker_total = None
             for raw_line in cli.build(
                 path=str(self.dockerfile.dir()),
                 rm=True,
@@ -371,28 +382,8 @@ class DockerContainer:
                 t.set_label(f"Building {self.name}")
                 for line in raw_line.split(b"\n"):
                     stream = _build_message(line, self.name)
-                    if stream:
-                        m = re.match(
-                            r"^Step\s+(\d+)(/(\d+))?\s+:\s+(.+)$",
-                            stream,
-                            re.MULTILINE,
-                        )
-                        if m:
-                            if m.group(3):
-                                # Docker told us the total number of steps!
-                                total_steps = int(m.group(3))
-                                current_step = int(m.group(1))
-                                if last_step is None:
-                                    t.set_total(total_steps)
-                                    last_step = 0
-                                t.advance(current_step - last_step)
-                                last_step = current_step
-                            else:
-                                # Docker didn't tell us the total number of steps, so infer it from our line
-                                # number in the Dockerfile
-                                t.set_total(len(self.dockerfile))
-                                new_line = self.dockerfile.get_line(m.group(4), starting_line=last_line)
-                                if new_line is not None:
-                                    t.advance(new_line - last_line)
-                                    last_line = new_line
-                        build_output.write(stream)
+                    if not stream:
+                        continue
+                    if step := _BUILD_STEP.match(stream):
+                        docker_total = _report_build_step(t, self.dockerfile, step, docker_total)
+                    build_output.write(stream)
