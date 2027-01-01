@@ -6,11 +6,10 @@ import functools
 from abc import ABC, abstractmethod
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Self, cast
 
 from semantic_version import SimpleSpec, Version
 from semantic_version.base import AllOf, BaseSpec
-from typing_extensions import Self
 
 from it_depends.models import Dependency
 from it_depends.reporting import Severity, diagnostic

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote, urlsplit
@@ -93,12 +93,12 @@ def _check_package(package: Package, stale_days: int, get_json: Callable[[str], 
         info.repository_url = f"https://github.com/{owner}/{repo}"
         commits = get_json(f"https://api.github.com/repos/{owner.lower()}/{repo.lower()}/commits?per_page=1")
         date = commits[0]["commit"]["committer"]["date"]
-        last_commit = datetime.fromisoformat(date.replace("Z", "+00:00"))
+        last_commit = datetime.fromisoformat(date)
         if last_commit.tzinfo is None:
             info.error = "Commit date has no timezone"
             return info
         info.last_commit_date = date
-        info.days_since_update = max(0, (datetime.now(timezone.utc) - last_commit).days)
+        info.days_since_update = max(0, (datetime.now(UTC) - last_commit).days)
         info.is_stale = info.days_since_update > stale_days
     except requests.HTTPError as error:
         status = error.response.status_code if error.response is not None else "unknown"

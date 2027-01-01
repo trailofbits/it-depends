@@ -2,16 +2,12 @@
 
 import sys
 import tarfile
+import tomllib
 from importlib.metadata import distribution
 from pathlib import Path
 from zipfile import ZipFile
 
 import it_depends
-
-if sys.version_info >= (3, 11):
-    import tomllib
-else:
-    import tomli as tomllib
 
 
 def check_distribution(archive: Path) -> None:
@@ -21,6 +17,7 @@ def check_distribution(archive: Path) -> None:
     module_path = installed.locate_file("it_depends/__init__.py")
     assert isinstance(module_path, Path)
     assert Path(it_depends.__file__).samefile(module_path)
+    assert installed.metadata["Requires-Python"] == project["requires-python"]
     assert installed.metadata["License-Expression"] == project["license"]
     assert set(installed.metadata.get_all("License-File", [])) == {"LICENSE", "COPYING"}
 

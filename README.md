@@ -17,6 +17,8 @@ What makes it different from [similar tools](doc/SIMILAR.md):
 
 ## Installation
 
+It-Depends requires Python 3.11 or newer. We test Python 3.11 through 3.15.
+
 ```shell
 pip3 install it-depends
 ```

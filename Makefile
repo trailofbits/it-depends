@@ -104,11 +104,11 @@ test-package:
 	@set -eu; \
 	tmpdir=$$(mktemp -d); \
 	trap 'rm -rf -- "$$tmpdir"' EXIT; \
-	uv build --force-pep517 --python 3.13 --out-dir "$$tmpdir/dist"; \
+	uv build --force-pep517 --out-dir "$$tmpdir/dist"; \
 	for archive in "$$tmpdir"/dist/*.whl "$$tmpdir"/dist/*.tar.gz; do \
 		export UV_PROJECT_ENVIRONMENT="$$tmpdir/$${archive##*/}-venv"; \
 		bin="$$UV_PROJECT_ENVIRONMENT/bin"; \
-		uv sync --python 3.13 --locked --no-install-project; \
+		uv sync --locked --no-install-project; \
 		uv pip install --python "$$bin/python" --no-deps "$$archive"; \
 		uv pip check --python "$$bin/python"; \
 		"$$bin/python" -I test/check_distribution.py "$$archive"; \
