@@ -46,6 +46,15 @@ class TestResolution(TestCase):
             name: str = "fake"
             description: str = "Used by the resolution tests"
 
+            resolved: dict[str, list[Package]]
+            resolve_calls: list[str]
+            update_calls: list[str]
+            updatable: set[str]
+            update_errors: dict[str, Exception]
+            updated_deps: dict[str, frozenset[Dependency]]
+            source_resolvable: bool
+            source_package: SourcePackage | None
+
             def is_available(self) -> ResolverAvailability:
                 return ResolverAvailability(is_available=True)
 
@@ -170,7 +179,7 @@ class TestResolution(TestCase):
 
         def discover(source: SourceRepository, cache: PackageCache) -> SourcePackage:
             cache.add(self._pkg("child"))
-            return SourcePackage("root", Version.coerce("1"), source, self.resolver)
+            return SourcePackage("root", Version.coerce("1"), source, self.resolver.name)
 
         with mock.patch.object(self.resolver, "resolve_from_source", discover), reporting_session(events.append):
             resolve(SourceRepository(Path()), cache=repo, repo=repo, max_workers=1)
@@ -205,7 +214,7 @@ class TestResolution(TestCase):
     def test_unsupported_input_raises_type_error(self) -> None:
         """A value that is neither Package, Dependency nor SourceRepository is rejected."""
         with pytest.raises(TypeError, match="repo_or_spec must be either a Package, Dependency, or SourceRepository"):
-            resolve("not-a-package")  # type: ignore[arg-type]
+            resolve("not-a-package")  # ty: ignore[invalid-argument-type]
 
     def test_resolves_dependencies_transitively(self) -> None:
         """A dependency is resolved, and the packages it yields are updated in turn."""
@@ -385,7 +394,7 @@ class TestResolution(TestCase):
             name="self",
             version=Version.coerce("0.1.0"),
             source_repo=source_repo,
-            source=self.resolver,
+            source=self.resolver.name,
         )
         self.resolver.source_resolvable = True
         self.resolver.source_package = source_package

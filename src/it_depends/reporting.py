@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import sys
 import traceback
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
@@ -116,7 +116,7 @@ def emit(event: Event) -> None:
 
 
 @contextmanager
-def reporting_session(reporter: Reporter) -> Iterator[None]:
+def reporting_session(reporter: Reporter) -> Generator[None, None, None]:
     """Subscribe to events within this context without configuring global logging."""
     token = _reporter.set(reporter)
     try:
@@ -193,7 +193,7 @@ class Task:
         emit(self.snapshot())
 
     @contextmanager
-    def running(self) -> Iterator[Task]:
+    def running(self) -> Generator[Task, None, None]:
         """Report this task's start and finish, including failure or interruption."""
         token = _task.set(self.task_id)
         try:

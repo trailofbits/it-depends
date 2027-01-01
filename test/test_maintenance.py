@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock, patch
 
 import pytest
@@ -53,7 +53,7 @@ def _response(data: object) -> Mock:
     return Mock(json=Mock(return_value=data))
 
 
-def _commits(date: str) -> list[dict]:
+def _commits(date: str | None) -> list[dict]:
     return [{"commit": {"committer": {"date": date}}}]
 
 
@@ -104,7 +104,7 @@ def test_registry_lookup(source: str, name: str, metadata: dict, registry: str) 
 @pytest.mark.parametrize(("days", "stale"), [(364, False), (365, False), (366, True), (-1, False)])
 def test_staleness_boundary(days: int, *, stale: bool) -> None:
     package = Package("github.com/owner/widget/submodule/v2", "1.0.0", "go")
-    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    now = datetime(2026, 1, 1, tzinfo=UTC)
     date = (now - timedelta(days=days)).isoformat()
     with (
         patch("it_depends.maintenance.requests.get", return_value=_response(_commits(date))) as get,

@@ -13,7 +13,7 @@ class Root(Node):
 
 class TestGraphs(unittest.TestCase):
     def test_single_root(self) -> None:
-        graph: RootedDiGraph[Node, Root] = RootedDiGraph()
+        graph = RootedDiGraph[Node, Root]()
         graph.root_type = Root
         nodes = [Root(0)] + [Node(i) for i in range(1, 5)]
         graph.add_node(nodes[0])
@@ -28,7 +28,7 @@ class TestGraphs(unittest.TestCase):
         assert graph.shortest_path_from_root(nodes[4]) == 2  # noqa: PLR2004
 
     def test_two_roots(self) -> None:
-        graph: RootedDiGraph[Node, Root] = RootedDiGraph()
+        graph = RootedDiGraph[Node, Root]()
         graph.root_type = Root
         nodes = [Root(0), Root(1)] + [Node(i) for i in range(2, 5)]
         graph.add_node(nodes[0])
@@ -48,7 +48,7 @@ class TestGraphs(unittest.TestCase):
         # the NetworkX contract allows. The loop that registers root nodes
         # consumes the iterable, so super() has to receive the materialized
         # edges, not the exhausted original.
-        graph: RootedDiGraph[Node, Root] = RootedDiGraph()
+        graph = RootedDiGraph[Node, Root]()
         graph.root_type = Root
         edges = [(Root(0), Node(1)), (Node(1), Node(2))]
         graph.add_edges_from((u, v) for u, v in edges)
@@ -57,14 +57,14 @@ class TestGraphs(unittest.TestCase):
         assert Root(0) in graph.roots
 
     def test_add_edges_from_generator_with_attrs(self) -> None:
-        graph: RootedDiGraph[Node, Root] = RootedDiGraph()
+        graph = RootedDiGraph[Node, Root]()
         graph.root_type = Root
         graph.add_edges_from((u, v, d) for u, v, d in [(Root(0), Node(1), {"w": 2})])
         assert graph.number_of_edges() == 1
         assert graph[Root(0)][Node(1)]["w"] == 2  # noqa: PLR2004
 
     def test_add_nodes_from_generator(self) -> None:
-        graph: RootedDiGraph[Node, Root] = RootedDiGraph()
+        graph = RootedDiGraph[Node, Root]()
         graph.root_type = Root
         nodes = [Root(0), Node(1), Node(2)]
         graph.add_nodes_from(n for n in nodes)

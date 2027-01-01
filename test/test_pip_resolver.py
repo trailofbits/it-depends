@@ -2,6 +2,7 @@
 
 import subprocess
 from collections.abc import Iterator
+from email.message import Message
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -16,6 +17,7 @@ from packaging.requirements import Requirement
 from it_depends.dependencies import Dependency, SimpleSpec
 from it_depends.pip import PipResolver, PipSourcePackage
 from it_depends.reporting import Diagnostic, Event, reporting_session
+from it_depends.repository import SourceRepository
 
 
 @pytest.fixture
@@ -27,7 +29,7 @@ def diagnostics() -> Iterator[list[Event]]:
 
 @pytest.fixture
 def registry(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, list[str]]]:
-    releases = {
+    releases: dict[str, dict[str, list[str]]] = {
         "python-dateutil": {
             "2.8.1": ["six>=1.5"],
             "2.8.2": ["six>=1.5"],
@@ -142,7 +144,9 @@ def test_pinned_releases_preserve_index_and_environment(
     def info(req: Requirement, indexes: tuple[str, ...], environment: object) -> SimpleNamespace:
         assert indexes == index_urls
         assert environment == env
-        return get_info(req, indexes, environment)
+        result = get_info(req, indexes, environment)
+        assert isinstance(result, SimpleNamespace)
+        return result
 
     with patch("johnnydep.lib._get_info", side_effect=info):
         dist = JohnnyDist("example", index_urls=index_urls, env=env)
@@ -206,7 +210,9 @@ def test_release_metadata_errors_follow_supplied_policy(*, ignore_errors: bool) 
         if str(req.specifier) == "==2.8.1":
             message = "release metadata unavailable"
             raise ValueError(message)
-        return get_info(req, *args)
+        result = get_info(req, *args)
+        assert isinstance(result, SimpleNamespace)
+        return result
 
     with patch("johnnydep.lib._get_info", side_effect=info):
         dist = JohnnyDist("python-dateutil", ignore_errors=ignore_errors)
@@ -235,7 +241,7 @@ def test_legacy_local_version(installed: str | None) -> None:
         ValueError("invalid metadata"),
         subprocess.CalledProcessError(1, ["pip", "wheel"]),
         JohnnyError("no wheel"),
-        HTTPError("https://packages.example.invalid/release.whl", 404, "Not Found", None, None),
+        HTTPError("https://packages.example.invalid/release.whl", 404, "Not Found", Message(), None),
         URLError("offline"),
         BadZipFile("invalid wheel"),
     ],
@@ -251,7 +257,9 @@ def test_public_resolver_retains_releases_after_metadata_failure(
     def info(req: Requirement, *args: object) -> SimpleNamespace:
         if str(req.specifier) == f"=={failed_version}":
             raise error
-        return get_info(req, *args)
+        result = get_info(req, *args)
+        assert isinstance(result, SimpleNamespace)
+        return result
 
     with patch("johnnydep.lib._get_info", side_effect=info):
         packages = list(PipResolver().resolve(Dependency.from_string("pip:python-dateutil@*")))
@@ -293,3 +301,12 @@ def test_all_failed_releases_return_empty_with_diagnostics(diagnostics: list[Eve
         assert f"python-dateutil=={version}" in "\n".join(
             event.message for event in diagnostics if isinstance(event, Diagnostic)
         )
+
+
+@pytest.mark.parametrize("value", [None, "invalid", "none"])
+def test_local_source_requires_a_concrete_version(tmp_path: Path, value: str | None) -> None:
+    (tmp_path / "requirements.txt").touch()
+    if value is not None:
+        (tmp_path / "VERSION").write_text(value)
+    package = PipSourcePackage.from_repo(SourceRepository(tmp_path))
+    assert str(package.version) == "0.0.0"

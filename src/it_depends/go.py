@@ -12,7 +12,7 @@ from it_depends.reporting import Severity, diagnostic
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from subprocess import DEVNULL, CalledProcessError
@@ -20,12 +20,7 @@ from tempfile import TemporaryDirectory
 from urllib import request
 from urllib.error import HTTPError, URLError
 
-if TYPE_CHECKING:
-    from semantic_version import Version
-    from semantic_version.base import BaseSpec, Range, SimpleSpec
-else:
-    from semantic_version import Version  # noqa: TC002
-    from semantic_version.base import BaseSpec, Range, SimpleSpec
+from semantic_version.base import BaseSpec, Range, SimpleSpec
 
 from it_depends import vcs
 from it_depends._exec import resolve_executable
@@ -142,9 +137,9 @@ class GoSpec(SimpleSpec):
             expression = expression.removeprefix("=")
             return Range(operator=Range.OP_EQ, target=GoVersion(expression))
 
-    def __contains__(self, item: object) -> bool:
+    def __contains__(self, version: object) -> bool:
         """Check if item is contained in this Go spec."""
-        return bool(item == self.clause.target)
+        return bool(version == self.clause.target)
 
 
 class GoModule:
@@ -453,7 +448,7 @@ class GoResolver(DependencyResolver):
         return GoSpec(spec)
 
     @classmethod
-    def parse_version(cls, version_string: str) -> Version:
+    def parse_version(cls, version_string: str) -> GoVersion:
         """Parse a Go version string.
 
         Args:
@@ -486,7 +481,7 @@ class GoResolver(DependencyResolver):
         with (repo.path / "go.mod").open() as f:
             module = GoModule.parse_mod(f.read())
         git_hash = git_commit(str(repo.path))
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+        timestamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
         version = f"v0.0.0-{timestamp}-"
         version = f"{version}????" if git_hash is None else f"{version}{git_hash}"
         return SourcePackage(

@@ -11,7 +11,7 @@ import pytest
 
 from it_depends import audit
 from it_depends.cache import PackageRepository
-from it_depends.dependencies import InMemoryPackageCache, Package, Vulnerability
+from it_depends.dependencies import Package, Vulnerability
 from it_depends.reporting import Event, Progress, reporting_session
 
 logger = logging.getLogger(__name__)
@@ -66,9 +66,9 @@ def _random_package() -> Package:
     return Package(_rand_str(10), _version_str(), _rand_str(5))
 
 
-def _random_packages(num_packages: int) -> InMemoryPackageCache:
+def _random_packages(num_packages: int) -> PackageRepository:
     """Returns PackacgeCache populated with num_package random Packages"""
-    packages = InMemoryPackageCache()
+    packages = PackageRepository()
     list(map(packages.add, [_random_package() for i in range(num_packages)]))
     return packages
 

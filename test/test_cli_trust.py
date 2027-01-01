@@ -4,6 +4,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import enumerate as active_threads
+from typing import TypedDict
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
@@ -273,7 +274,11 @@ def test_listing_does_not_prompt_clear_cache_or_analyze(
 
 @pytest.mark.parametrize("source", ["environment", "dotenv", "secrets"])
 def test_stored_settings_cannot_enable_trust(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str) -> None:
-    options = {}
+    class SettingsFiles(TypedDict, total=False):
+        _env_file: Path
+        _secrets_dir: Path
+
+    options: SettingsFiles = {}
     if source == "environment":
         monkeypatch.setenv("TRUST", "true")
     elif source == "dotenv":

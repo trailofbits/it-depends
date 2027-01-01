@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from .go import GoVersion
     from .resolver import DependencyResolver
 
 from semantic_version import SimpleSpec, Version
@@ -165,7 +166,7 @@ class Dependency:
             isinstance(other, Dependency)
             and self.package == other.package
             and self.source == other.source
-            and self.semantic_version == other.semantic_version
+            and bool(self.semantic_version == other.semantic_version)
         )
 
     def __lt__(self, other: object) -> bool:
@@ -198,7 +199,7 @@ class Dependency:
         return (
             package.source == self.source
             and package.name == self.package
-            and self.semantic_version.match(package.version)
+            and bool(self.semantic_version.match(package.version))
         )
 
 
@@ -247,7 +248,7 @@ class Package:
     def __init__(
         self,
         name: str,
-        version: str | Version,
+        version: str | Version | GoVersion,
         source: str | DependencyResolver,
         dependencies: Iterable[Dependency] = (),
         vulnerabilities: Iterable[Vulnerability] = (),
@@ -266,7 +267,7 @@ class Package:
             version = Version(version)
         self.name: str = name
         self.alias_name: str | None = None
-        self.version: Version = version
+        self.version: Version | GoVersion = version
         self.dependencies: frozenset[Dependency] = frozenset(dependencies)
         if not isinstance(source, str):
             self.source: str = source.name
@@ -396,15 +397,13 @@ class Package:
     def __eq__(self, other: object) -> bool:
         """Check equality with another package."""
         if isinstance(other, Package):
-            return other.name == self.name and other.source == self.source and other.version == self.version
+            return other.name == self.name and other.source == self.source and bool(other.version == self.version)
         return False
 
     def __lt__(self, other: object) -> bool:
         """Compare packages for sorting."""
-        return isinstance(other, Package) and (self.name, self.source, self.version) < (
-            other.name,
-            other.source,
-            other.version,
+        return isinstance(other, Package) and bool(
+            (self.name, self.source, self.version) < (other.name, other.source, other.version)
         )
 
     def __hash__(self) -> int:
@@ -421,7 +420,7 @@ class SourcePackage(Package):
     def __init__(  # noqa: PLR0913, PLR0917
         self,
         name: str,
-        version: Version,
+        version: Version | GoVersion,
         source_repo: SourceRepository,
         source: str,
         dependencies: Iterable[Dependency] = (),

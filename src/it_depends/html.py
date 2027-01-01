@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Set as AbstractSet
+
     from .dependencies import DependencyGraph, Package, PackageCache
 else:
     from .dependencies import DependencyGraph, Package, PackageCache
@@ -103,7 +105,7 @@ def graph_to_html(  # noqa: C901
         graph = graph.collapse_versions()
 
     if graph.source_packages:
-        roots: set[Package] = graph.source_packages  # type: ignore[assignment]
+        roots: AbstractSet[Package] = graph.source_packages
     else:
         roots = graph.find_roots().roots
 

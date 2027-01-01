@@ -13,9 +13,9 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
-      - id: mypy
+      - id: ty
         name: Check Python types
-        entry: uv run --no-sync mypy
+        entry: uv run --no-sync ty check src test
         language: system
         pass_filenames: false
         always_run: true

@@ -79,4 +79,4 @@ Package spec format: `RESOLVER:PACKAGE[@VERSION]` (e.g., `pip:numpy`, `npm:lodas
 - Line length: 120 characters
 - Ruff handles all linting with `select = ["ALL"]`
 - Google-style docstrings required (enforced by interrogate at 95% coverage)
-- Type hints required (enforced by mypy)
+- Type hints required (checked with ty across src/ and test/)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar, Literal, cast
+from typing import TYPE_CHECKING, ClassVar, Literal
 
 from rich.text import Text
 from textual.app import App, ComposeResult
@@ -86,7 +86,7 @@ class SavedExplorer(App[None]):
     @property
     def dependency_tree(self) -> Tree[_Selection]:
         """Return the tree whose node data is owned by this explorer."""
-        return cast("Tree[_Selection]", self.query_one("#tree", Tree))
+        return self.query_one("#tree", _DependencyTree)
 
     def compose(self) -> ComposeResult:
         """Lay out search, dependency navigation, and scrollable component details."""

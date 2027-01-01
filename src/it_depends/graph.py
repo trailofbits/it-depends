@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from it_depends.graphs import RootedDiGraph
+from it_depends.graphs import OtherRoot, RootedDiGraph, compare_rooted_graphs
 from it_depends.models import Dependency, Package, SourcePackage
 from it_depends.reporting import Severity, diagnostic
 
@@ -88,21 +88,12 @@ class DependencyGraph(RootedDiGraph[Package, SourcePackage]):
         graph._collapsed = True
         return graph
 
-    def distance_to(self, graph: RootedDiGraph[Package, SourcePackage], *, normalize: bool = False) -> float:
+    def distance_to(self, graph: RootedDiGraph[Package, OtherRoot], *, normalize: bool = False) -> float:
         """Calculate distance to another graph."""
         if not self._collapsed:
             return self.collapse_versions().distance_to(graph, normalize=normalize)
-        if not self.source_packages:
-            # use our roots instead:
-            compare_from: RootedDiGraph[Package, Package] = self.find_roots()
-        else:
-            compare_from = self
-        if isinstance(graph, DependencyGraph):
-            compare_to: RootedDiGraph[Package, Package] = graph.collapse_versions()
-        else:
-            compare_to = graph
+        compare_from = self if self.source_packages else self.find_roots()
+        compare_to = graph.collapse_versions() if isinstance(graph, DependencyGraph) else graph
         if not compare_to.roots:
             compare_to = compare_to.find_roots()
-        if compare_from is self:
-            return super().distance_to(compare_to, normalize=normalize)
-        return compare_from.distance_to(compare_to, normalize=normalize)
+        return compare_rooted_graphs(compare_from, compare_to, normalize=normalize)

@@ -18,7 +18,6 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     create_engine,
-    distinct,
     inspect,
     select,
 )
@@ -36,8 +35,10 @@ from .dependencies import (
 if TYPE_CHECKING:
     from sqlalchemy import ColumnElement
     from sqlalchemy.engine import Engine
+    from sqlalchemy.orm import InstrumentedAttribute, Session
 
     from .dependencies import DependencyResolver
+    from .go import GoVersion
 from .it_depends import APP_DIRS
 
 DEFAULT_DB_PATH = Path(APP_DIRS.user_cache_dir) / "dependencies.sqlite"
@@ -52,7 +53,9 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _match_name(column: Column[str], name: str, source: str | None) -> ColumnElement[bool]:
+def _match_name(
+    column: ColumnElement[str] | InstrumentedAttribute[str], name: str, source: str | None
+) -> ColumnElement[bool]:
     """Match package names literally when a source is specified, preserving npm case sensitivity."""
     if source == "npm":
         return column == name
@@ -75,7 +78,7 @@ class Resolution(Base):
     __tablename__ = "resolutions"
 
     id = Column(Integer, primary_key=True)
-    package = Column(String, nullable=False)
+    package: Mapped[str] = mapped_column(String, nullable=False)
     version = Column(String, nullable=True)
     source = Column(String, nullable=True)
 
@@ -88,7 +91,7 @@ class Updated(Base):
     __tablename__ = "updated"
 
     id = Column(Integer, primary_key=True)
-    package = Column(String, nullable=False)
+    package: Mapped[str] = mapped_column(String, nullable=False)
     version = Column(String, nullable=True)
     source = Column(String, nullable=True)
     resolver = Column(String, nullable=True)
@@ -104,9 +107,9 @@ class DBDependency(Base, Dependency):
     id = Column(Integer, primary_key=True)
     from_package_id = Column(Integer, ForeignKey("packages.id"))
     from_package = relationship("DBPackage", back_populates="raw_dependencies")
-    source = Column(String, nullable=False)  # type: ignore[assignment]
-    package = Column(String, nullable=False)  # type: ignore[assignment]
-    semantic_version_string = Column("semantic_version", String, nullable=True)
+    source: Mapped[str] = mapped_column(String, nullable=False)
+    package: Mapped[str] = mapped_column(String, nullable=False)
+    semantic_version_string: Mapped[str | None] = mapped_column("semantic_version", String, nullable=True)
     alias_name: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
@@ -122,23 +125,23 @@ class DBDependency(Base, Dependency):
         """Initialize a database dependency from a package and dependency."""
         # We intentionally skip calling super().__init__()
         self.from_package_id = package.id
-        self.source = dep.source  # type: ignore[assignment]
-        self.package = dep.package  # type: ignore[assignment]
-        self.semantic_version_string = str(dep.semantic_version)  # type: ignore[assignment]
+        self.source = dep.source
+        self.package = dep.package
+        self.semantic_version_string = str(dep.semantic_version)
         self.alias_name = dep.alias_name if isinstance(dep, AliasedDependency) else None
 
     def to_dependency(self) -> Dependency:
         """Restore the dependency without losing its registry alias target."""
         if self.alias_name is not None:
             return AliasedDependency(
-                package=self.package,  # type: ignore[arg-type]
+                package=self.package,
                 alias_name=self.alias_name,
-                source=self.source,  # type: ignore[arg-type]
+                source=self.source,
                 semantic_version=self.semantic_version,
             )
         return Dependency(
-            package=self.package,  # type: ignore[arg-type]
-            source=self.source,  # type: ignore[arg-type]
+            package=self.package,
+            source=self.source,
             semantic_version=self.semantic_version,
         )
 
@@ -146,12 +149,15 @@ class DBDependency(Base, Dependency):
     def semantic_version(self) -> SemanticVersion:
         """Get the semantic version of the dependency."""
         resolver = resolver_by_name(self.source)
+        if self.semantic_version_string is None:
+            msg = f"Missing version constraint for {self.source}:{self.package}"
+            raise ValueError(msg)
         return resolver.parse_spec(self.semantic_version_string)
 
-    @semantic_version.setter  # type: ignore[no-redef]
-    def semantic_version(self, new_version: SemanticVersion | str) -> None:
+    @semantic_version.setter
+    def semantic_version(self, value: SemanticVersion | str) -> None:
         """Set the semantic version of the dependency."""
-        self.semantic_version_string = str(new_version)  # type: ignore[assignment]  # SQLAlchemy descriptor
+        self.semantic_version_string = str(value)
 
 
 class DependencyMapping:
@@ -213,9 +219,9 @@ class DBPackage(Base, Package):
     __tablename__ = "packages"
 
     id = Column(Integer, primary_key=True)
-    name = Column(String, nullable=False)  # type: ignore[assignment]
+    name: Mapped[str] = mapped_column(String, nullable=False)
     version_str: Mapped[str] = mapped_column("version", String, nullable=False)
-    source = Column("source", String, nullable=False)  # type: ignore[assignment]
+    source: Mapped[str] = mapped_column(String, nullable=False)
 
     __table_args__ = (UniqueConstraint("name", "version", "source", name="package_unique_constraint"),)
 
@@ -228,10 +234,10 @@ class DBPackage(Base, Package):
     def __init__(self, package: Package) -> None:
         """Initialize a database package from a package."""
         # We intentionally skip calling super().__init__()
-        self.name = package.name  # type: ignore[assignment]
+        self.name = package.name
         self.alias_name = package.alias_name if package.source == "npm" else None
         self.version_str = _cache_version(package)
-        self.source = package.source  # type: ignore[assignment]
+        self.source = package.source
 
     @property
     def resolver(self) -> DependencyResolver:
@@ -254,8 +260,8 @@ class DBPackage(Base, Package):
     def to_package(self) -> Package:
         """Convert to a Package object."""
         package = Package(
-            source=self.source,  # type: ignore[arg-type]
-            name=self.name,  # type: ignore[arg-type]
+            source=self.source,
+            name=self.name,
             version=self.version,
             dependencies=(dep.to_dependency() for dep in self.raw_dependencies),
         )
@@ -270,20 +276,42 @@ class DBPackage(Base, Package):
             self.alias_name = self.version_str.removeprefix("npm:@").rsplit("@", 1)[0]
 
     @property
-    def version(self) -> Version:
+    def version(self) -> Version | GoVersion:
         """Get the version of the package."""
         version = self.version_str.rsplit("@", 1)[1] if self.alias_name is not None else self.version_str
         return self.resolver.parse_version(version)
 
     @version.setter
-    def version(self, new_version: Version | str) -> None:
+    def version(self, new_version: Version | GoVersion | str) -> None:
         """Set the version of the package."""
         self.version_str = f"npm:@{self.alias_name}@{new_version}" if self.alias_name is not None else str(new_version)
 
+    # ORM rows expose keyed lookups. to_package() restores the public frozenset.
     @property
-    def dependencies(self) -> DependencyMapping:  # type: ignore[override]
+    def dependencies(self) -> DependencyMapping:  # ty: ignore[incompatible-property-override]
         """Get the dependencies of the package."""
         return DependencyMapping(self)
+
+
+def _package_versions(session: Session, package_full_name: str, *, source: str | None = None) -> Iterator[Package]:
+    """Get versions by full or unqualified name, optionally filtered by source."""
+    query = session.query(DBPackage)
+    if source is not None:
+        query = query.filter(DBPackage.source.like(source))
+    name = package_full_name
+    if ":" in package_full_name:
+        source, name = package_full_name.split(":", 1)
+        query = query.filter(DBPackage.source == source)
+    for package in query.filter(_match_name(DBPackage.name, name, source)):
+        yield package.to_package()
+
+
+def _package_full_names(session: Session, *, source: str | None = None) -> frozenset[str]:
+    """Get distinct qualified package names, optionally filtered by source."""
+    rows = session.query(DBPackage.source, DBPackage.name)
+    if source is not None:
+        rows = rows.filter(DBPackage.source.like(source))
+    return frozenset(f"{origin}:{name}" for origin, name in rows.distinct())
 
 
 class SourceFilteredPackageCache(PackageCache):
@@ -305,7 +333,7 @@ class SourceFilteredPackageCache(PackageCache):
 
     def __len__(self) -> int:
         """Return the number of packages in the cache."""
-        return self.parent.session.query(DBPackage).filter(DBPackage.source.like(self.source)).count()  # type: ignore[no-any-return]
+        return int(self.parent.session.query(DBPackage).filter(DBPackage.source.like(self.source)).count())
 
     def __iter__(self) -> Iterator[Package]:
         """Return iterator over packages in the cache."""
@@ -326,23 +354,13 @@ class SourceFilteredPackageCache(PackageCache):
         """Get a package cache filtered by source."""
         return SourceFilteredPackageCache(source, self.parent)
 
-    def package_versions(self, package_name: str) -> Iterator[Package]:
-        """Get all versions of a package by name."""
-        yield from [
-            p.to_package()
-            for p in self.parent.session.query(DBPackage)
-            .filter(
-                _match_name(DBPackage.name, package_name, self.source),
-                DBPackage.source.like(self.source),
-            )
-            .all()
-        ]
+    def package_versions(self, package_full_name: str) -> Iterator[Package]:
+        """Get versions by full or unqualified name within this source."""
+        return _package_versions(self.parent.session, package_full_name, source=self.source)
 
     def package_full_names(self) -> frozenset[str]:
-        """Get all full names of packages in the cache."""
-        return frozenset(
-            self.parent.session.query(distinct(DBPackage.name)).filter(DBPackage.source.like(self.source)).all()
-        )
+        """Get qualified package names within this source."""
+        return _package_full_names(self.parent.session, source=self.source)
 
     def __contains__(self, pkg: object) -> bool:
         """Check if package exists in this source-filtered cache."""
@@ -482,7 +500,7 @@ class DBPackageCache(PackageCache):
 
     def __len__(self) -> int:
         """Return the number of packages in the cache."""
-        return self.session.query(DBPackage).count()  # type: ignore[no-any-return]
+        return int(self.session.query(DBPackage).count())
 
     def __iter__(self) -> Iterator[Package]:
         """Return iterator over packages in the cache."""
@@ -500,23 +518,12 @@ class DBPackageCache(PackageCache):
         return SourceFilteredPackageCache(source, self)
 
     def package_versions(self, package_full_name: str) -> Iterator[Package]:
-        """Get all versions of a package by full name."""
-        if ":" in package_full_name:
-            source, name = package_full_name.split(":", 1)
-            query = self.session.query(DBPackage).filter(
-                _match_name(DBPackage.name, name, source),
-                DBPackage.source.like(source),
-            )
-        else:
-            query = self.session.query(DBPackage).filter(DBPackage.name.like(package_full_name))
-        yield from [p.to_package() for p in query.all()]
+        """Get versions by full or unqualified name."""
+        return _package_versions(self.session, package_full_name)
 
     def package_full_names(self) -> frozenset[str]:
-        """Get all full names of packages in the cache."""
-        return frozenset(
-            f"{result[0]}:{result[1]}"
-            for result in self.session.query(distinct(DBPackage.source), distinct(DBPackage.name)).all()
-        )
+        """Get distinct qualified package names."""
+        return _package_full_names(self.session)
 
     def _make_query(self, to_match: str | Package, source: str | None = None) -> Any:  # noqa: ANN401
         """Create a database query for matching packages."""

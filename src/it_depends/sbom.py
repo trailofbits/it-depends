@@ -2,14 +2,18 @@
 
 from collections.abc import Iterable
 from dataclasses import asdict
-from typing import TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
-from cyclonedx.builder.this import this_component as cdx_lib_component
 from cyclonedx.model import Property, XsUri
 from cyclonedx.model.bom import Bom
 from cyclonedx.model.component import Component, ComponentType
 from cyclonedx.model.contact import OrganizationalEntity
 from cyclonedx.output.json import JsonV1Dot5
+
+if TYPE_CHECKING:
+    from cyclonedx.contrib.this.builders import this_component as cdx_lib_component
+else:  # The legacy import also works with the minimum supported CycloneDX version.
+    from cyclonedx.builder.this import this_component as cdx_lib_component
 
 from . import __version__ as version
 from .dependencies import Package

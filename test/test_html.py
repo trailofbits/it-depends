@@ -8,6 +8,7 @@ from it_depends.dependencies import (
     Package,
     SimpleSpec,
     Version,
+    Vulnerability,
 )
 from it_depends.html import TEMPLATE, graph_to_html
 
@@ -20,14 +21,14 @@ class TestGraphToHtml(TestCase):
         name: str = "foo",
         version: str = "1.0.0",
         dependencies: tuple[Dependency, ...] = (),
-        vulnerabilities: tuple[object, ...] = (),
+        vulnerabilities: tuple[Vulnerability, ...] = (),
     ) -> Package:
         return Package(
             name=name,
             version=Version.coerce(version),
             source="pip",
             dependencies=dependencies,
-            vulnerabilities=vulnerabilities,  # type: ignore[arg-type]
+            vulnerabilities=vulnerabilities,
         )
 
     def _cache_with_two_packages(self) -> InMemoryPackageCache:

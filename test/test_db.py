@@ -32,6 +32,20 @@ def test_closing_cache_releases_sqlite_connection() -> None:
         connection.close()
 
 
+def test_source_filtered_versions_and_serialization() -> None:
+    with DBPackageCache() as cache:
+        pip = Package("requests", "1.0.0", "pip")
+        cache.add(pip)
+        cache.add(Package("requests", "2.0.0", "npm"))
+        assert set(cache.to_obj()) == {"pip:requests", "npm:requests"}
+        view = cache.from_source("pip")
+        assert list(view.package_versions("requests")) == [pip]
+        assert list(view.package_versions("pip:requests")) == [pip]
+        assert not list(view.package_versions("npm:requests"))
+        assert view.package_full_names() == {"pip:requests"}
+        assert set(view.to_obj()["pip:requests"]) == {"1.0.0"}
+
+
 class TestDB(TestCase):
     def setUp(self) -> None:
         class UnusedResolver(DependencyResolver):
