@@ -586,28 +586,56 @@ def test_rebuild_parses_step_totals_from_the_stream(tmp_path: Path, monkeypatch:
     assert _build_steps(events) == [("Step 1/2 : FROM base", 1, 2), ("Step 2/2 : RUN x", 2, 2)]
 
 
+def _rebuild_with_output(
+    dockerfile: Dockerfile,
+    streams: list[str],
+    *,
+    nocache: bool = False,
+) -> list[tuple[str, int, int | None]]:
+    container = _container(dockerfile=dockerfile)
+    events: list[Event] = []
+    with (
+        mock.patch.object(docker_mod, "_discover_podman_socket", return_value=None),
+        mock.patch.object(docker_mod.docker, "from_env") as client,
+        reporting_session(events.append),
+    ):
+        build = client.return_value.api.build
+        build.return_value = [json.dumps({"stream": stream + "\n"}).encode() for stream in streams]
+        container.rebuild(nocache=nocache)
+    assert build.call_args.kwargs["nocache"] is nocache
+    return _build_steps(events)
+
+
+def test_rebuild_preserves_output_with_invalid_step_numbers(tmp_path: Path) -> None:
+    dockerfile = _write_dockerfile(tmp_path, _FROM_LINE + "RUN echo 'Step 42 : processing'\n")
+    streams = [
+        "Step 1 : FROM base",
+        "Step 42/9 : processing",
+        "Step 2/2 : RUN echo 'Step 42 : processing'",
+        "Step 42 : processing",
+        "Step 1 : restarting",
+    ]
+
+    assert _rebuild_with_output(dockerfile, streams) == [
+        (streams[0], 1, 2),
+        (streams[1], 1, 2),
+        (streams[2], 2, 2),
+        (streams[3], 2, 2),
+        (streams[4], 2, 2),
+    ]
+
+
 @pytest.mark.parametrize("ending", ["\n", "", "\r\n"])
-def test_rebuild_advances_each_step_without_an_explicit_total(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ending: str
-) -> None:
+def test_rebuild_advances_each_step_without_an_explicit_total(tmp_path: Path, ending: str) -> None:
     """A repeated command must advance to the next line regardless of the file ending (#329)."""
     dockerfile = _write_dockerfile(tmp_path, _FROM_LINE + _RUN_LINE + "RUN x" + ending)
-    container = _container(dockerfile=dockerfile)
-    api = mock.Mock()
-    streams = ["Step 1 : FROM base\n", "Step 2 : RUN x\n", "Step 3 : RUN x\n"]
-    api.build.return_value = [json.dumps({"stream": stream}).encode() for stream in streams]
-    monkeypatch.setattr(docker_mod, "_discover_podman_socket", lambda: None)
-    container._client = mock.Mock(api=api)  # noqa: SLF001
-    events: list[Event] = []
-    with reporting_session(events.append):
-        container.rebuild(nocache=True)
+    streams = ["Step 1 : FROM base", "Step 2 : RUN x", "Step 3 : RUN x"]
 
-    assert _build_steps(events) == [
-        ("Step 1 : FROM base", 1, 3),
-        ("Step 2 : RUN x", 2, 3),
-        ("Step 3 : RUN x", 3, 3),
+    assert _rebuild_with_output(dockerfile, streams, nocache=True) == [
+        (streams[0], 1, 3),
+        (streams[1], 2, 3),
+        (streams[2], 3, 3),
     ]
-    assert api.build.call_args.kwargs["nocache"] is True
 
 
 @pytest.mark.parametrize(
@@ -621,24 +649,15 @@ def test_rebuild_advances_each_step_without_an_explicit_total(
 )
 def test_rebuild_keeps_the_first_explicit_total(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     prefix: str,
     steps: tuple[str, str, str],
     first_progress: tuple[int, int],
 ) -> None:
     commands = ["FROM base", "RUN x", "RUN y"]
     dockerfile = _write_dockerfile(tmp_path, prefix + "\n".join(commands) + "\n")
-    container = _container(dockerfile=dockerfile)
     streams = [f"Step {step} : {command}" for step, command in zip(steps, commands, strict=True)]
-    api = mock.Mock()
-    api.build.return_value = [json.dumps({"stream": stream + "\n"}).encode() for stream in streams]
-    monkeypatch.setattr(docker_mod, "_discover_podman_socket", lambda: None)
-    container._client = mock.Mock(api=api)  # noqa: SLF001
-    events: list[Event] = []
-    with reporting_session(events.append):
-        container.rebuild()
 
-    assert _build_steps(events) == [
+    assert _rebuild_with_output(dockerfile, streams) == [
         (streams[0], *first_progress),
         (streams[1], 2, 3),
         (streams[2], 3, 3),

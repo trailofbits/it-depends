@@ -200,10 +200,7 @@ def _report_build_step(
     docker_total: int | None,
 ) -> int | None:
     """Use line estimates until Docker supplies a total, then keep counting steps."""
-    if docker_total is None and step["total"] is not None:
-        docker_total = int(step["total"])
-
-    if docker_total is None:
+    if docker_total is None and step["total"] is None:
         task.set_total(len(dockerfile))
         line = dockerfile.get_line(step["command"], starting_line=task.completed)
         if line is not None:
@@ -211,12 +208,16 @@ def _report_build_step(
         return None
 
     current = int(step["number"])
-    # Correct an oversized line estimate before publishing a smaller step total.
-    if task.completed > docker_total:
-        task.advance(current - task.completed)
-    if task.total != docker_total:
+    if docker_total is None:
+        docker_total = int(step["total"])
+        if not 1 <= current <= docker_total:
+            return None
+        # Correct an oversized line estimate before publishing a smaller step total.
+        if task.completed > current:
+            task.advance(current - task.completed)
         task.set_total(docker_total)
-    if task.completed != current:
+
+    if task.completed < current <= docker_total:
         task.advance(current - task.completed)
     return docker_total
 
