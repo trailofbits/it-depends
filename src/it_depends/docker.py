@@ -35,6 +35,11 @@ from it_depends import __version__ as it_depends_version
 from it_depends._exec import resolve_executable
 from it_depends.reporting import Task
 
+_BUILD_STEP = re.compile(
+    r"^Step\s+(?P<number>\d+)(?:/(?P<total>\d+))?\s+:\s+(?P<command>.+)$",
+    re.MULTILINE,
+)
+
 
 def _build_message(line: bytes, image: str) -> str:
     try:
@@ -188,6 +193,34 @@ class InMemoryDockerfile(Dockerfile):
             self._line_offsets = None
 
 
+def _report_build_step(
+    task: Task,
+    dockerfile: Dockerfile,
+    step: re.Match[str],
+    docker_total: int | None,
+) -> int | None:
+    """Use line estimates until Docker supplies a total, then keep counting steps."""
+    if docker_total is None and step["total"] is not None:
+        docker_total = int(step["total"])
+
+    if docker_total is None:
+        task.set_total(len(dockerfile))
+        line = dockerfile.get_line(step["command"], starting_line=task.completed)
+        if line is not None:
+            task.advance(line + 1 - task.completed)
+        return None
+
+    current = int(step["number"])
+    # Correct an oversized line estimate before publishing a smaller step total.
+    if task.completed > docker_total:
+        task.advance(current - task.completed)
+    if task.total != docker_total:
+        task.set_total(docker_total)
+    if task.completed != current:
+        task.advance(current - task.completed)
+    return docker_total
+
+
 class DockerContainer:
     """Docker container for dependency resolution."""
 
@@ -318,7 +351,7 @@ class DockerContainer:
             diagnostic(Severity.WARNING, __name__, "Failed to pull Docker image %s", name)
         raise ImageNotFound(name)
 
-    def rebuild(self, *, nocache: bool = False) -> None:  # noqa: C901
+    def rebuild(self, *, nocache: bool = False) -> None:
         """Rebuild container image."""
         if self.dockerfile is None:
             _ = self.pull()
@@ -337,8 +370,7 @@ class DockerContainer:
             Task("Archiving the build directory").running() as t,
             CommandCapture(("docker", "build", self.name)).running() as build_output,
         ):
-            next_line = 0
-            last_step = None
+            docker_total = None
             for raw_line in cli.build(
                 path=str(self.dockerfile.dir()),
                 rm=True,
@@ -349,28 +381,8 @@ class DockerContainer:
                 t.set_label(f"Building {self.name}")
                 for line in raw_line.split(b"\n"):
                     stream = _build_message(line, self.name)
-                    if stream:
-                        m = re.match(
-                            r"^Step\s+(\d+)(/(\d+))?\s+:\s+(.+)$",
-                            stream,
-                            re.MULTILINE,
-                        )
-                        if m:
-                            if m.group(3):
-                                # Docker told us the total number of steps!
-                                total_steps = int(m.group(3))
-                                current_step = int(m.group(1))
-                                if last_step is None:
-                                    t.set_total(total_steps)
-                                    last_step = 0
-                                t.advance(current_step - last_step)
-                                last_step = current_step
-                            else:
-                                # Docker didn't tell us the total number of steps, so infer it from our line
-                                # number in the Dockerfile
-                                t.set_total(len(self.dockerfile))
-                                line_number = self.dockerfile.get_line(m.group(4), starting_line=next_line)
-                                if line_number is not None:
-                                    t.advance(line_number + 1 - next_line)
-                                    next_line = line_number + 1
-                        build_output.write(stream)
+                    if not stream:
+                        continue
+                    if step := _BUILD_STEP.match(stream):
+                        docker_total = _report_build_step(t, self.dockerfile, step, docker_total)
+                    build_output.write(stream)

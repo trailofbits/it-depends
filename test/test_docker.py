@@ -10,11 +10,6 @@ import sys
 from pathlib import Path
 from unittest import mock
 
-if sys.version_info < (3, 11):
-    from typing_extensions import Self
-else:
-    from typing import Self
-
 import pytest
 from docker.errors import DockerException
 from docker.errors import NotFound as ImageNotFound
@@ -29,6 +24,7 @@ from it_depends.docker import (
     _build_message,
     _discover_podman_socket,
 )
+from it_depends.reporting import CommandOutput, Event, Progress, reporting_session
 
 _DOCKER_BINARY = "/usr/bin/docker"
 _IMAGE_TAG = "1.0"
@@ -74,50 +70,22 @@ class _FakePath:
         return self.value
 
 
-class _RecordingProgress:
-    """Stand-in for the reporting ``Task`` used by ``DockerContainer.rebuild``."""
-
-    def __init__(self, label: str = "") -> None:
-        self.label = label
-        self.total = 0
-        self.updates: list[int] = []
-
-    def running(self) -> "_RecordingProgress":
-        return self
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None:
-        return None
-
-    def set_label(self, label: str) -> None:
-        self.label = label
-
-    def set_total(self, total: int) -> None:
-        self.total = total
-
-    def advance(self, steps: int = 1) -> None:
-        self.updates.append(steps)
-
-
-class _RecordingCapture:
-    """Stand-in for the command capture that receives Docker build stream output."""
-
-    def __init__(self) -> None:
-        self.writes: list[str] = []
-
-    def running(self) -> "_RecordingCapture":
-        return self
-
-    def __enter__(self) -> Self:
-        return self
-
-    def __exit__(self, exc_type: object, exc_val: object, exc_tb: object) -> None:
-        return None
-
-    def write(self, text: str) -> None:
-        self.writes.append(text)
+def _build_steps(events: list[Event]) -> list[tuple[str, int, int | None]]:
+    """Pair each Docker output line with the progress visible to the reporter."""
+    progress = None
+    steps = []
+    for event in events:
+        if isinstance(event, Progress):
+            assert event.total is None or event.completed <= event.total
+            progress = event
+        elif isinstance(event, CommandOutput):
+            assert progress is not None
+            steps.append((event.text, progress.completed, progress.total))
+    assert progress is not None
+    assert progress.finished
+    assert steps
+    assert (progress.completed, progress.total) == steps[-1][1:]
+    return steps
 
 
 def _write_dockerfile(tmp_path: Path, content: str) -> Dockerfile:
@@ -604,12 +572,9 @@ def test_rebuild_parses_step_totals_from_the_stream(tmp_path: Path, monkeypatch:
     )
     monkeypatch.setattr(docker_mod, "_discover_podman_socket", lambda: "unix:///sock")
     monkeypatch.setattr(docker_mod.docker, "APIClient", mock.Mock(return_value=api))
-    progress = _RecordingProgress()
-    capture = _RecordingCapture()
-    monkeypatch.setattr(docker_mod, "Task", lambda *_args, **_kwargs: progress)
-    monkeypatch.setattr(docker_mod, "CommandCapture", lambda *_args, **_kwargs: capture)
-
-    container.rebuild()
+    events: list[Event] = []
+    with reporting_session(events.append):
+        container.rebuild()
 
     api.build.assert_called_once_with(
         path=str(tmp_path),
@@ -618,9 +583,7 @@ def test_rebuild_parses_step_totals_from_the_stream(tmp_path: Path, monkeypatch:
         nocache=False,
         forcerm=True,
     )
-    assert progress.total == _TWO_STEPS
-    assert progress.updates == [1, 1]
-    assert capture.writes == ["Step 1/2 : FROM base\n", "Step 2/2 : RUN x\n"]
+    assert _build_steps(events) == [("Step 1/2 : FROM base", 1, 2), ("Step 2/2 : RUN x", 2, 2)]
 
 
 @pytest.mark.parametrize("ending", ["\n", "", "\r\n"])
@@ -635,14 +598,48 @@ def test_rebuild_advances_each_step_without_an_explicit_total(
     api.build.return_value = [json.dumps({"stream": stream}).encode() for stream in streams]
     monkeypatch.setattr(docker_mod, "_discover_podman_socket", lambda: None)
     container._client = mock.Mock(api=api)  # noqa: SLF001
-    progress = _RecordingProgress()
-    capture = _RecordingCapture()
-    monkeypatch.setattr(docker_mod, "Task", lambda *_args, **_kwargs: progress)
-    monkeypatch.setattr(docker_mod, "CommandCapture", lambda *_args, **_kwargs: capture)
+    events: list[Event] = []
+    with reporting_session(events.append):
+        container.rebuild(nocache=True)
 
-    container.rebuild(nocache=True)
-
-    assert progress.total == _THREE_LINES
-    assert progress.updates == [1, 1, 1]
-    assert capture.writes == streams
+    assert _build_steps(events) == [
+        ("Step 1 : FROM base", 1, 3),
+        ("Step 2 : RUN x", 2, 3),
+        ("Step 3 : RUN x", 3, 3),
+    ]
     assert api.build.call_args.kwargs["nocache"] is True
+
+
+@pytest.mark.parametrize(
+    ("prefix", "steps", "first_progress"),
+    [
+        ("", ("1", "2/3", "3/3"), (1, 3)),
+        ("# comment\n", ("1/3", "2", "3"), (1, 3)),
+        ("# comment\n\n\n", ("1", "2/3", "3"), (4, 6)),
+    ],
+    ids=["estimated-to-explicit", "explicit-to-omitted", "estimate-exceeds-total"],
+)
+def test_rebuild_keeps_the_first_explicit_total(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    prefix: str,
+    steps: tuple[str, str, str],
+    first_progress: tuple[int, int],
+) -> None:
+    commands = ["FROM base", "RUN x", "RUN y"]
+    dockerfile = _write_dockerfile(tmp_path, prefix + "\n".join(commands) + "\n")
+    container = _container(dockerfile=dockerfile)
+    streams = [f"Step {step} : {command}" for step, command in zip(steps, commands, strict=True)]
+    api = mock.Mock()
+    api.build.return_value = [json.dumps({"stream": stream + "\n"}).encode() for stream in streams]
+    monkeypatch.setattr(docker_mod, "_discover_podman_socket", lambda: None)
+    container._client = mock.Mock(api=api)  # noqa: SLF001
+    events: list[Event] = []
+    with reporting_session(events.append):
+        container.rebuild()
+
+    assert _build_steps(events) == [
+        (streams[0], *first_progress),
+        (streams[1], 2, 3),
+        (streams[2], 3, 3),
+    ]
